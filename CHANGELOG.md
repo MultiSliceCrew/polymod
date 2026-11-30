@@ -3,6 +3,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+# [Unreleased] - MultiSliceCrew fork
+## Added
+- Regular expression literals in scripts: `~/pattern/flags` (flags `i`, `g`, `m`, `s` and `u`), the same as Haxe source.
+- `untyped expr` is accepted in scripts and evaluates `expr`.
+## Changed
+- Merged the latest FunkinCrew/polymod changes.
+
 # [2.0.0] - 2026-06-25
 This update to Polymod is the culmination of many breaking changes and feature additions made to improve the scripted class system, and make it more closely resemble Haxe source.
 
