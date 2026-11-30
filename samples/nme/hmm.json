@@ -11,14 +11,43 @@
       "version": null
     },
     {
+      "name": "nme-dev",
+      "type": "haxelib",
+      "version": null
+    },
+    {
+      "name": "nme-toolkit",
+      "type": "haxelib",
+      "version": null
+    },
+    {
       "name": "polymod",
       "path": "../..",
       "type": "dev"
     },
     {
-      "name": "thx.semver",
+      "name": "jsonpath",
       "type": "haxelib",
       "version": null
+    },
+    {
+      "name": "jsonpatch",
+      "type": "haxelib",
+      "version": null
+    },
+    {
+      "name": "thx.core",
+      "type": "git",
+      "dir": null,
+      "ref": "master",
+      "url": "https://github.com/fponticelli/thx.core"
+    },
+    {
+      "name": "thx.semver",
+      "type": "git",
+      "dir": null,
+      "ref": "master",
+      "url": "https://github.com/fponticelli/thx.semver"
     }
   ]
 }

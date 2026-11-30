@@ -32,6 +32,21 @@ class Printer
   var buf:StringBuf;
   var tabs:String;
 
+  /**
+   * Same as `exprToString`, but without the need to create a Printer.
+   * @param e The AST node to convert.
+   * @return String
+   */
+  public static function toString(e:Expr):String
+  {
+    return new Printer().exprToString(e);
+  }
+
+  public static function printType(e:CType):String
+  {
+    return new Printer().typeToString(e);
+  }
+
   public function new() {}
 
   /**
@@ -175,7 +190,7 @@ class Printer
       add("??NULL??");
       return;
     }
-    switch (#if hscriptPos e.e #else e #end)
+    switch (Tools.expr(e))
     {
       case EConst(c):
         addConst(c);
@@ -213,7 +228,7 @@ class Printer
           {
             switch (Tools.expr(el[0]))
             {
-              case EVar(n, _, e) if (n.indexOf("__a_") == 0):
+              case EVar(n, _, e) if (n.indexOf("__sn_") == 0):
                 switch (Tools.expr(el[1]))
                 {
                   case ETernary(Tools.expr(_) => EBinop("==", _, _), _, e12):
@@ -261,7 +276,7 @@ class Printer
       case ECall(e, args):
         if (e == null) expr(e);
         else
-          switch (#if hscriptPos e.e #else e #end)
+          switch (Tools.expr(e))
           {
             case EField(_), EIdent(_), EConst(_):
               expr(e);
@@ -365,6 +380,10 @@ class Printer
           expr(e);
         }
         add("]");
+      case EComprehension(e, _):
+        add("[");
+        expr(e);
+        add("]");
       case ENew(cl, args):
         add("new " + cl + "(");
         var first = true;
@@ -379,13 +398,17 @@ class Printer
       case EThrow(e):
         add("throw ");
         expr(e);
-      case ETry(e, v, t, ecatch):
+      case ETry(e, catches):
         add("try ");
         expr(e);
-        add(" catch( " + v);
-        addType(t);
-        add(") ");
-        expr(ecatch);
+        for (i in 0...catches.length)
+        {
+          var catchExpr = catches[i];
+          add(" catch( " + catchExpr.name);
+          addType(catchExpr.t);
+          add(") ");
+          expr(catchExpr.e);
+        }
       case EObject(fl):
         if (fl.length == 0)
         {
@@ -629,6 +652,10 @@ class Printer
             output += "override ";
           case AStatic:
             output += "static ";
+          case ADynamic:
+            output += "dynamic ";
+          case AFinal:
+            output += "final ";
           case AMacro:
             output += "macro ";
         }
@@ -642,7 +669,8 @@ class Printer
           {
             var arg:Argument = f.args[i];
             if (arg.opt ?? false) output += "?";
-            output += arg.name + ":" + this.typeToString(arg.t);
+            output += arg.name;
+            if (arg.t != null) output += ":" + this.typeToString(arg.t);
             if (arg.value != null) output += " = " + this.exprToString(arg.value);
 
             if (i < f.args.length - 1) output += ", ";
@@ -682,8 +710,8 @@ class Printer
       if (m.params != null)
       {
         output += "(";
-        for (i in 0...m.params.length)
-        {
+      for (i in 0...m.params.length)
+      {
           var param:Expr = m.params[i];
           output += this.exprToString(param);
           if (i < m.params.length - 1) output += ", ";
@@ -697,16 +725,6 @@ class Printer
   }
 
   /**
-   * Same as `exprToString`, but without the need to create a Printer.
-   * @param e The AST node to convert.
-   * @return String
-   */
-  public static function toString(e:Expr):String
-  {
-    return new Printer().exprToString(e);
-  }
-
-  /**
    * Converts an `Error` object into a human-readable `String` representation.
    * @param e The error to convert.
    * @param includePosInfo Prepends the origin and line position number, only works if `hscriptPos` is defined.
@@ -716,41 +734,115 @@ class Printer
   {
     var message = switch (#if hscriptPos e.e #else e #end)
     {
-      case EInvalidChar(c): "Invalid character: '" + (StringTools.isEof(c) ? "EOF" : String.fromCharCode(c)) + "' (" + c + ")";
-      case EUnexpected(s): "Unexpected token: \"" + s + "\"";
-      case EUnterminatedString: "Unterminated string";
-      case EUnterminatedComment: "Unterminated comment";
-      case EInvalidPreprocessor(str): "Invalid preprocessor (" + str + ")";
-      case EUnknownVariable(v): "Unknown variable: " + v;
-      case EInvalidIterator(v): "Invalid iterator: " + v;
-      case EInvalidOp(op): "Invalid operator: " + op;
-      case EInvalidAccess(f): "Invalid access to field " + f;
-      case EInvalidModule(m): "Invalid module: " + m;
-      case EBlacklistedModule(m): "Blacklisted module: " + m;
-      case EBlacklistedField(m): "Blacklisted field: " + m;
+      case EInvalidChar(c): 'Invalid character: ${(StringTools.isEof(c) ? "EOF" : String.fromCharCode(c))}';
+      case EUnexpected(s): 'Unexpected token "$s".';
+      case EUnmatchedPattern(c): 'Unmatched pattern: "${Std.string(c)}"';
+      case EUnterminatedString: 'Unterminated string.';
+      case EUnterminatedComment: 'Unterminated comment.';
+      case EInvalidPreprocessor(str): 'Invalid preprocessor "$str".';
+      case EUnknownVariable(v): 'Unknown variable "$v".';
+      case EInvalidIterator(v): 'Invalid iterator "$v".';
+      case EInvalidOp(op): 'Invalid operator "$op".';
+      case EInvalidAccess(f): 'Invalid access to field "$f".';
+      case EPrivateField(f): 'Cannot access private field "$f".';
+      case EInvalidModule(m): 'Invalid module "$m".';
+      case EBlacklistedModule(m): 'Blacklisted module "$m".';
+      case EBlacklistedField(m): 'Blacklisted field "$m".';
       case EInvalidArgCount(f, expected, given): 'Provided arguments are fewer than the required function parameters. Got $given, required $expected' + f;
       case EExceedArgsCount(f, allowed, passed): 'Provided arguments exceeds the allowed function parameter count. Passed $passed, allowed $allowed' + f;
-      case EPurgedFunction(f): "Invalid access to purged function (did it throw an uncaught exception earlier?): " + f;
-      case ENullObjectReference(f): "Invalid reference to field of a null object: " + f;
-      case EInvalidInStaticContext(v): "Invalid field access from static context: " + v;
-      case EInvalidScriptedFnAccess(f): "Invalid function access to scripted class: " + f;
-      case EInvalidScriptedVarGet(v): "Invalid variable retrieval to scripted class: " + v;
-      case EInvalidScriptedVarSet(v): "Invalid variable assignment to scripted class: " + v;
-      case EInvalidFinalSet(f): "Invalid final field assignment: " + f;
-      case EInvalidPropGet(p): "Cannot access property " + p + " for reading";
-      case EInvalidPropSet(p): "Cannot access property " + p + " for writing";
-      case EPropVarNotReal(p): "Cannot access property " + p + " because it is not a real variable";
-      case EClassSuperNotCalled: "Super constructor not called";
-      case EClassInvalidSuper: "Unexpected \"super\" in class that does not extend anything.";
+      case EPurgedFunction(f): 'Invalid access to purged function "$f", did it throw an uncaught exception earlier?';
+      case ENullObjectReference(f): 'Null Object Reference: Cannot reference field "$f" of a null object.';
+      case EInvalidInStaticContext(v): 'Cannot access field "$v" from static context.';
+      case EInvalidScriptedFnAccess(f): 'Cannot access function "$f" of scripted class.';
+      case EInvalidScriptedVarGet(v): 'Cannot retrieve field "$v" of scripted class.';
+      case EInvalidScriptedVarSet(v): 'Cannot assign field "$v" of scripted class.';
+      case EInvalidFinalSet(f): 'Cannot assign final field "$f".';
+      case EInvalidPropGet(p): 'Cannot access property "$p" for reading.';
+      case EInvalidPropSet(p): 'Cannot access property "$p" for writing.';
+      case EPropVarNotReal(p): 'Cannot access property "$p" because it is not a real variable.';
+      case EClassSuperNotCalled: 'Super constructor not called.';
+      case EClassInvalidSuper: 'Unexpected "super" in class that does not extend anything.';
       case EClassUnresolvedSuperclass(c, r): 'Unresolved superclass $c (reason: $r)';
       // TODO: Do we need to distinguish these?
-      case EScriptCallThrow(v): "Script threw an exception: " + v;
-      case EScriptThrow(v): "User script threw an exception: " + v;
+      case EScriptCallThrow(v): 'Script threw an exception:\n$v';
+      case EScriptThrow(v): 'User script threw an exception:\n$v';
+      case EInvalidAccessorCombination(accessors): 'Invalid modifier combination: ${accessors.join(' + ')}';
+      case EPrivateConstructor(funcName): 'Cannot access private constructor of "$funcName"';
+      case EMultipleBoundVariable(v): 'Variable "$v" is bound multiple times';
+      case EDuplicateAccessModifier(access): 'Duplicate access modifier "$access"';
+      case EInvalidInterfaceAccessor(access): 'Interface fields cannot have "$access" modifier';
+      case EConflictingAccessModifier(access): 'Conflicting access modifier "$access"';
+      case EInvalidVariableAccessor(access): 'Invalid modifier: "$access" on variable';
+      case EInvalidStaticLocalInit(name, reason): 'Cannot initialize static variable "${name}": $reason';
+      case EInvalidConstructorCall(clsName): 'Invalid constructor call, use "new ${clsName}()" instead';
       case ECustom(msg): msg;
     };
     #if hscriptPos
     if (includePosInfo) message = e.origin + ":" + e.line + ": " + message;
     #end
     return message;
+  }
+
+  /**
+   * Converts a preprocessing-related error into a human-readable `String` representation.
+   * @param e The preprocesser to turn into an error.
+   * @return String
+   */
+  public static function preprocessErrorToString(e:Expr):String
+  {
+    var parser = new Parser();
+
+    var msg:String = '';
+    switch (Tools.expr(e))
+    {
+      case EIdent(v):
+        msg += '$v to be enabled';
+      case EParent(e):
+        msg += Printer.preprocessErrorToString(e);
+      case EUnop("!", _, e):
+        var val = parser.evalPreproValue(e);
+        msg += '$val to be disabled';
+      case EBinop(op, e1, e2):
+        msg += switch (op)
+        {
+          case '&&', '||':
+            var error1 = Printer.preprocessErrorToString(e1);
+            var error2 = Printer.preprocessErrorToString(e2);
+
+            switch (op)
+            {
+              case '&&':
+                'both $error1, and $error2';
+              case '||':
+                'either $error1", or $error2';
+              default: '(unknown comparison operator)';
+            }
+          default:
+            var val1 = parser.evalPreproValue(e1);
+            var val2 = parser.evalPreproValue(e2);
+
+            switch (op)
+            {
+              case '>=':
+                '"$val1" to be greater than or equal to "$val2"';
+              case '>':
+                '"$val1" to be greater than "$val2"';
+              case '<=':
+                '"$val1" to be less or equal to than "$val2"';
+              case '<':
+                '"$val1" to be less than "$val2"';
+              case '==':
+                '"$val1" to equal "$val2"';
+              case '!=':
+                '"$val1" to not equal "$val2"';
+              default: '(unknown comparison operator)';
+            }
+        }
+      default:
+        msg += '(unknown preprocessor condition)';
+    }
+    parser = null;
+
+    return msg;
   }
 }

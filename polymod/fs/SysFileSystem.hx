@@ -2,10 +2,8 @@ package polymod.fs;
 
 #if sys
 import polymod.Polymod;
-import polymod.fs.PolymodFileSystem;
 import polymod.util.Util;
-import polymod.util.VersionUtil;
-import thx.semver.VersionRule;
+import sys.io.FileInput;
 
 #if (!windows)
 using StringTools;
@@ -15,21 +13,23 @@ using StringTools;
  * An implementation of IFileSystem which accesses files from folders in the local directory.
  * This is currently the default file system for native/Desktop platforms.
  */
-class SysFileSystem implements IFileSystem
+class SysFileSystem extends BaseFileSystem
 {
-  public final modRoot:String;
+  /**
+   * By establishing and maintaining a file handle to the mod metadata,
+   * we can stop other applications from trying to delete mods that are in use!
+   *
+   * Disable this with `PolymodConfig.fileLock = false;`.
+   */
+  var fileHandles:Map<String, FileInput> = [];
 
   /**
-   * A cache of the directories containing mod metadata, indexed by mod ID.
+   * Check if a file or directory exists.
+   *
+   * @param path The path to check.
+   * @return `true` if the file or directory exists, false otherwise.
    */
-  var modMetadataLocations:Map<String, String> = [];
-
-  public function new(params:PolymodFileSystemParams)
-  {
-    this.modRoot = params.modRoot;
-  }
-
-  public function exists(path:String)
+  public function exists(path:String):Bool
   {
     #if (!windows)
     return getPathLike(path) != null;
@@ -38,20 +38,33 @@ class SysFileSystem implements IFileSystem
     #end
   }
 
+  /**
+   * Check if the specified path is a directory.
+   *
+   * @param path The path to check.
+   * @return True if the path is a directory, false otherwise.
+   */
   public function isDirectory(path:String)
   {
     #if (!windows)
-    path = getPathLike(path);
+    path = getPathLike(path) ?? return false;
     #end
     return sys.FileSystem.isDirectory(path);
   }
 
+  /**
+   * Get a list of files and directories in the specified path.
+   * Use `readDirectoryRecursive` for recursive listing.
+   *
+   * @param path The path to read.
+   * @return Array<String> The list of files and directories.
+   */
   public function readDirectory(path:String):Array<String>
   {
     try
     {
       #if (!windows)
-      path = getPathLike(path);
+      path = getPathLike(path) ?? throw 'Invalid directory "$path".';
       #end
       return sys.FileSystem.readDirectory(path);
     }
@@ -62,229 +75,85 @@ class SysFileSystem implements IFileSystem
     }
   }
 
-  public function getFileContent(path:String)
+  /**
+   * Get the byte data for a file.
+   *
+   * @param path The path to retrieve byte data from.
+   * @return The file contents, or `null` if it couldn't be fetched.
+   */
+  public override function getFileContent(path:String):Null<String>
   {
     #if (!windows)
-    path = getPathLike(path);
+    path = getPathLike(path) ?? return null;
     #end
-    return getFileBytes(path).toString();
-  }
 
-  public function getFileBytes(path:String)
-  {
-    #if (!windows)
-    path = getPathLike(path);
-    if (path == null) return null;
-    #else
-    if (!exists(path)) return null;
-    #end
-    return sys.io.File.getBytes(path);
-  }
-
-  public function scanMods(?apiVersionRule:VersionRule):Array<ModMetadata>
-  {
-    if (apiVersionRule == null) apiVersionRule = VersionUtil.DEFAULT_VERSION_RULE;
-
-    var result:Array<ModMetadata> = [];
-
-    for (modId => modDir in modMetadataLocations) {
-      if (!hasMetadataFile(modDir)) {
-        // Remove locations that no longer have metadata.
-        modMetadataLocations.remove(modId);
-        continue;
-      }
-
-      var meta:ModMetadata = this.getMetadataByDir(modDir, PolymodErrorOrigin.SCAN);
-      if (meta == null) {
-        // Remove locations whose metadata can no longer be parsed.
-        modMetadataLocations.remove(modId);
-        continue;
-      }
-
-      if (!VersionUtil.match(meta.apiVersion, apiVersionRule))
-      {
-        // Remove locations whose metadata is no longer compatible with the current API version.
-        Polymod.warning(MOD_API_VERSION_MISMATCH,
-          'Mod "${modDir}" is not compatible with API version "${apiVersionRule.toString()}", got "${meta.apiVersion.toString()}"',
-          SCAN);
-        modMetadataLocations.remove(modId);
-        continue;
-      }
-
-      // Leave the known metadata in place.
-      result.push(meta);
-    }
-
-    // Now check EVERY directory.
-    var knownDirectories:Array<String> = [for (key => value in modMetadataLocations) value];
-    var dirsInModRoot:Array<String> = readDirectory(modRoot);
-    for (modDir in dirsInModRoot)
-    {
-      if (knownDirectories.contains(modDir)) {
-        // We've already found mod metadata there.
-        continue;
-      }
-
-      if (!hasMetadataFile(modDir)) {
-        // No mod metadata there.
-        continue;
-      }
-
-      var meta:ModMetadata = this.getMetadataByDir(modDir, PolymodErrorOrigin.SCAN);
-      if (meta == null) {
-        // Unparsable mod metadata there.
-        continue;
-      }
-
-      if (!VersionUtil.match(meta.apiVersion, apiVersionRule))
-      {
-        // Incompatible mod metadata there.
-        Polymod.warning(MOD_API_VERSION_MISMATCH,
-          'Mod "${modDir}" is not compatible with API version "${apiVersionRule.toString()}", got "${meta.apiVersion.toString()}"',
-          SCAN);
-        continue;
-      }
-
-      // Found a new mod!
-      modMetadataLocations.set(meta.id, modDir);
-      result.push(meta);
-    }
-
-    return result;
-  }
-
-  @:deprecated("getMetadata is deprecated, use getMetadataByDir")
-  public function getMetadata(dirName:String, ?origin:PolymodErrorOrigin):Null<ModMetadata>
-  {
-    return getMetadataByDir(dirName, origin);
-  }
-
-  function hasMetadataFile(dirName:String):Bool {
-    var modPath = Util.pathJoin(modRoot, dirName);
-    if (!isDirectory(modPath)) return false;
-    var metaFile = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
-    return exists(metaFile);
-  }
-
-  public function getMetadataByDir(dirName:String, ?origin:PolymodErrorOrigin):Null<ModMetadata>
-  {
-    var modPath = Util.pathJoin(modRoot, dirName);
-    if (exists(modPath))
-    {
-      var meta:ModMetadata = null;
-
-      var metaFile = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
-      var iconFile = Util.pathJoin(modPath, PolymodConfig.modIconFile);
-
-      if (!exists(metaFile))
-      {
-        Polymod.warning(MOD_MISSING_METADATA, 'Could not find mod metadata file: $metaFile', origin);
-        return null;
-      }
-      else
-      {
-        var metaText = getFileContent(metaFile);
-        meta = ModMetadata.fromJsonStr(metaText, origin);
-      }
-
-      if (meta == null) {
-        return null;
-      }
-
-      meta.id = meta.id == '' ? dirName : meta.id;
-      meta.dirName = dirName;
-      meta.modPath = modPath;
-
-      if (!exists(iconFile))
-      {
-        Polymod.warning(MOD_MISSING_ICON, 'Could not find mod icon file: $iconFile', origin);
-      }
-      else
-      {
-        var iconBytes = getFileBytes(iconFile);
-        meta.icon = iconBytes;
-        meta.iconPath = iconFile;
-      }
-      return meta;
-    }
-    else
-    {
-      Polymod.error(MOD_MISSING_DIRECTORY, 'Could not find mod directory: $dirName', origin);
-    }
-    return null;
-  }
-
-  public function getMetadataById(modId:String, ?origin:PolymodErrorOrigin):Null<ModMetadata>
-  {
-    trace(modMetadataLocations);
-    // Get the directory that the mod metadata is in from cache.
-    var knownDirectory:Null<String> = modMetadataLocations.get(modId);
-    if (knownDirectory != null) {
-      var result = getMetadataByDir(knownDirectory, origin);
-      if (result != null) {
-        return result;
-      } else {
-        trace('LOST metadata for mod $modId');
-        modMetadataLocations.remove(modId);
-      }
-    }
-
-    // Fallback to manually scanning every directory in the mod root.
-    return scanModDirectoriesForId(modId, origin);
+    return super.getFileContent(path);
   }
 
   /**
-   * If the location of the mod metadata is not already known (via the cache generated when calling `scanMods()`),
-   * scan all directories in the mod root to find the mod with the given ID.
+   * Get the byte data for a file.
    *
-   * @param modId
-   * @param origin
-   * @return Null<ModMetadata>
+   * @param path The path to retrieve byte data from.
+   * @return The file bytes, or `null` if it couldn't be fetched.
    */
-  function scanModDirectoriesForId(modId:String, ?origin:PolymodErrorOrigin):Null<ModMetadata> {
-    for (dir in readDirectory(modRoot))
+  public function getFileBytes(path:String):Null<haxe.io.Bytes>
+  {
+    #if (!windows)
+    path = getPathLike(path) ?? return null;
+    #else
+    if (!exists(path)) return null;
+    #end
+
+    var fileHandle:Null<FileInput> = fileHandles.get(path);
+    if (fileHandle != null)
     {
-      var modPath = Util.pathJoin(modRoot, dir);
-      if (exists(modPath))
-      {
-        var meta:ModMetadata = null;
-
-        var metaFile = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
-        var iconFile = Util.pathJoin(modPath, PolymodConfig.modIconFile);
-
-        if (!exists(metaFile)) continue;
-        else
-        {
-          var metaText = getFileContent(metaFile);
-          meta = ModMetadata.fromJsonStr(metaText, origin);
-        }
-
-        if (meta == null) continue;
-
-        modMetadataLocations.set(meta.id, dir);
-
-        if (meta.id != modId && dir != modId) continue;
-        meta.dirName = dir;
-        meta.modPath = modPath;
-
-        if (!exists(iconFile))
-        {
-          Polymod.warning(MOD_MISSING_ICON, 'Could not find mod icon file: $iconFile', origin);
-        }
-        else
-        {
-          var iconBytes = getFileBytes(iconFile);
-          meta.icon = iconBytes;
-          meta.iconPath = iconFile;
-        }
-
-        return meta;
-      }
+      fileHandle.seek(0, SeekBegin);
+      return fileHandle.readAll();
     }
-    Polymod.error(MOD_MISSING_ID, 'Could not find mod with ID: $modId', origin);
-    return null;
+
+    return sys.io.File.getBytes(path);
   }
 
+  public override function onLoadMod(modId:String):Void
+  {
+    if (!PolymodConfig.fileLock) return;
+
+    var modDir:Null<String> = scanModDirectoriesForId(modId);
+    var modPath:Null<String> = Util.pathJoin(modRoot, modDir);
+    var metaFile:Null<String> = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
+
+    if (metaFile == null || !exists(metaFile))
+    {
+      Polymod.debug('Could not find mod metadata file for $modId');
+      return;
+    }
+
+    fileHandles.set(metaFile, sys.io.File.read(metaFile));
+  }
+
+  public override function onUnloadMod(modId:String):Void
+  {
+    if (!PolymodConfig.fileLock) return;
+
+    var modDir:Null<String> = scanModDirectoriesForId(modId);
+    var modPath:Null<String> = Util.pathJoin(modRoot, modDir);
+    var metaFile:Null<String> = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
+
+    if (metaFile == null)
+    {
+      Polymod.debug('Could not find mod metadata file for $modId');
+      return;
+    }
+
+    fileHandles.remove(metaFile);
+  }
+
+  /**
+   * Retrieve a list of files and directories in the given path, recursively.
+   *
+   * @param path The path to fetch the list of files/directories from.
+   * @return The list of files/directories.
+   */
   public function readDirectoryRecursive(path:String):Array<String>
   {
     var all = _readDirectoryRecursive(path);
@@ -317,10 +186,12 @@ class SysFileSystem implements IFileSystem
     var keyParts = [];
     if (baseParts.length == 0) return null;
 
-    while (!sys.FileSystem.exists(baseParts.join("/")) && baseParts.length != 0)
+    while (!sys.FileSystem.exists(baseParts.join('/')) && baseParts.length != 0)
+    {
       keyParts.insert(0, baseParts.pop());
+    }
 
-    return findFile(baseParts.join("/"), keyParts);
+    return (baseParts.length == 0 || keyParts.length == 0) ? null : findFile(baseParts.join('/'), keyParts);
   }
 
   private function findFile(base_path:String, keys:Array<String>):Null<String>
@@ -336,7 +207,7 @@ class SysFileSystem implements IFileSystem
       {
         return null;
       }
-      nextDir = nextDir + "/" + foundNode;
+      nextDir = '$nextDir/$foundNode';
     }
 
     return nextDir;
@@ -397,6 +268,22 @@ class SysFileSystem implements IFileSystem
       return results;
     }
     return [];
+  }
+}
+#end
+
+#if !sys
+import polymod.fs.PolymodFileSystem.PolymodFileSystemParams;
+
+/**
+ * Fallback used when the `sys` packages required by `SysFileSystem` are not available.
+ */
+class SysFileSystem extends polymod.fs.StubFileSystem
+{
+  public function new(params:PolymodFileSystemParams)
+  {
+    super(params);
+    Polymod.error(POLYMOD_FUNCTIONALITY_NOT_IMPLEMENTED, 'This file system not supported for this platform, and is only intended for use on sys targets', INIT);
   }
 }
 #end

@@ -27,6 +27,24 @@ class PolymodConfig
   }
 
   /**
+   * Whether scripted classes should be preheated after registration.
+   * Preheating walks statically-resolvable script-class accesses and warms up safe
+   * lookup caches. It never runs constructors, field initializers, or lifecycle hooks.
+   *
+   * Set this option with the `POLYMOD_SCRIPTS_PREHEAT` Haxe define, or at runtime
+   * before loading scripted classes.
+   *
+   * @default `true`
+   */
+  public static var scriptsPreheat(get, default):Null<Bool>;
+
+  static function get_scriptsPreheat():Null<Bool>
+  {
+    if (scriptsPreheat == null) scriptsPreheat = DefineUtil.getDefineBool('POLYMOD_SCRIPTS_PREHEAT', true);
+    return scriptsPreheat;
+  }
+
+  /**
    * The base path from which scripts should be accessed.
    *
    * Set this option by setting the `POLYMOD_ROOT_PATH` Haxe define at compile time,
@@ -83,17 +101,33 @@ class PolymodConfig
    * The file extension for scripted class files.
    *
    * Set this option by setting the `POLYMOD_SCRIPT_CLASS_EXT` Haxe define at compile time,
-   * or by setting this value in your code.
+   * or by setting this value in your code. You can provide multiple values by separating them with commas.
    *
-   * @default `.hxc`
+   * @default `.hxc,.hx`
    */
   public static var scriptClassExt(get, default):Array<String>;
 
   static function get_scriptClassExt():Array<String>
   {
     // If the value is null, retrieve the value as a Haxe define.
-    if (scriptClassExt == null) scriptClassExt = DefineUtil.getDefineStringArray('POLYMOD_SCRIPT_CLASS_EXT', [".hxc", ".hx"]);
+    if (scriptClassExt == null) scriptClassExt = DefineUtil.getDefineStringArray('POLYMOD_SCRIPT_CLASS_EXT', ['.hxc', '.hx']);
     return scriptClassExt;
+  }
+
+  /**
+   * The file extension for compiled (cppia) scripted class files.
+   *
+   * Set this option by setting the `POLYMOD_CPPIA_CLASS_EXT` Haxe define at compile time,
+   * or by setting this value in your code. You can provide multiple values by separating them with commas.
+   *
+   * @default `.cppia`
+   */
+  public static var cppiaClassExt(get, default):Array<String>;
+
+  static function get_cppiaClassExt():Array<String>
+  {
+    if (cppiaClassExt == null) cppiaClassExt = DefineUtil.getDefineStringArray('POLYMOD_CPPIA_CLASS_EXT', ['.cppia']);
+    return cppiaClassExt;
   }
 
   /**
@@ -149,24 +183,6 @@ class PolymodConfig
   }
 
   /**
-   * The file where Polymod checks for modpack definitions.
-   *
-   * Set this option by setting the `POLYMOD_MOD_PACK_FILE` Haxe define at compile time,
-   * or by setting this value in your code.
-   *
-   * @default `_polymod_pack.txt`
-   */
-  // @:deprecated("Functionality removed, new implementation pending")
-  public static var modPackFile(get, default):String;
-
-  static function get_modPackFile():String
-  {
-    // If the value is null, retrieve the value as a Haxe define.
-    if (modPackFile == null) modPackFile = DefineUtil.getDefineString('POLYMOD_MOD_PACK_FILE', '_polymod_pack.txt');
-    return modPackFile;
-  }
-
-  /**
    * The file where Polymod checks for mod metadata.
    *
    * Set this option by setting the `POLYMOD_MOD_METADATA_FILE` Haxe define at compile time,
@@ -189,14 +205,16 @@ class PolymodConfig
    * Set this option by setting the `POLYMOD_MOD_ICON_FILE` Haxe define at compile time,
    * or by setting this value in your code.
    *
+   * NOTE: You can specify multiple files to check separated with commas. If multiple exist, the first one in the list takes priority.
+   *
    * @default `_polymod_icon.png`
    */
-  public static var modIconFile(get, default):String;
+  public static var modIconFile(get, default):Array<String>;
 
-  static function get_modIconFile():String
+  static function get_modIconFile():Array<String>
   {
     // If the value is null, retrieve the value as a Haxe define.
-    if (modIconFile == null) modIconFile = DefineUtil.getDefineString('POLYMOD_MOD_ICON_FILE', '_polymod_icon.png');
+    if (modIconFile == null) modIconFile = DefineUtil.getDefineStringArray('POLYMOD_MOD_ICON_FILE', ['_polymod_icon.png']);
     return modIconFile;
   }
 
@@ -214,8 +232,11 @@ class PolymodConfig
   static function get_modIgnoreFiles():Array<String>
   {
     // If the value is null, retrieve the value as a Haxe define.
-    if (modIgnoreFiles == null) modIgnoreFiles = DefineUtil.getDefineStringArray('POLYMOD_MOD_IGNORE',
-      ['LICENSE.txt', 'ASSET_LICENSE.txt', 'CODE_LICENSE.txt']);
+    if (modIgnoreFiles == null)
+    {
+      modIgnoreFiles = DefineUtil.getDefineStringArray('POLYMOD_MOD_IGNORE',
+        ['LICENSE.txt', 'ASSET_LICENSE.txt', 'CODE_LICENSE.txt']);
+    }
     return modIgnoreFiles;
   }
 
@@ -239,6 +260,23 @@ class PolymodConfig
   }
 
   /**
+   * The file extension for archived mods.
+   *
+   * Set this option by setting the `POLYMOD_ARCHIVE_MOD_EXT` Haxe define at compile time,
+   * or by setting this value in your code.
+   * You can provide multiple values by separating them with commas.
+   *
+   * @default `.zip`
+   */
+  public static var archiveModExt(get, default):Null<Array<String>>;
+
+  static function get_archiveModExt():Null<Array<String>>
+  {
+    if (archiveModExt == null) archiveModExt = DefineUtil.getDefineStringArray('POLYMOD_ARCHIVE_MOD_EXT', ['.zip']);
+    return archiveModExt;
+  }
+
+  /**
    * Whether the contents of text assets are cached, so that they're loaded faster.
    * Don't enable this if mods need to modify these assets.
    *
@@ -253,5 +291,25 @@ class PolymodConfig
   {
     if (enableTextCache == null) enableTextCache = DefineUtil.getDefineBool('POLYMOD_ENABLE_TEXT_CACHE', false);
     return enableTextCache;
+  }
+
+  /**
+   * Whether to deliberately lock file access for enabled mods.
+   * If enabled, ZIP mod files will be locked to prevent moving or deleting them while they are loaded.
+   * For folder mods, the metadata file will be locked, which should prevent moving the folder.
+   * If disabled, files will only be locked for the duration they are actively read from,
+   * meaning
+   *
+   * Disable this option by setting the `POLYMOD_FILE_LOCK` Haxe define at compile time,
+   * or by setting this value in your code.
+   *
+   * @default `true`
+   */
+  public static var fileLock(get, default):Null<Bool>;
+
+  static function get_fileLock():Null<Bool>
+  {
+    if (fileLock == null) fileLock = DefineUtil.getDefineBool('POLYMOD_FILE_LOCK', true);
+    return fileLock;
   }
 }

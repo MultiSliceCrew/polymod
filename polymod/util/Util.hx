@@ -7,9 +7,14 @@ import polymod.format.BaseParseFormat;
 import polymod.format.ParseRules;
 import polymod.fs.PolymodFileSystem.IFileSystem;
 import polymod.hscript._internal.Expr;
+import polymod.hscript._internal.Interp;
+import polymod.hscript._internal.PolymodScriptClass;
+import polymod.hscript._internal.PolymodStaticClassReference;
 #if unifill
 import unifill.Unifill;
 #end
+
+using StringTools;
 
 class Util
 {
@@ -38,20 +43,22 @@ class Util
     return uIndexOf(id, PolymodConfig.mergeFolder) == 0 || uIndexOf(id, PolymodConfig.appendFolder) == 0;
   }
 
-  public static function mergeAndAppendText(baseText:String, id:String, dirs:Array<String>, getModText:String->String->String, fileSystem:IFileSystem,
+  public static function mergeAndAppendText(baseText:String, id:String, modIds:Array<String>, getModText:String->String->String, fileSystem:IFileSystem,
       parseRules:ParseRules = null):String
   {
     var text = baseText;
 
-    for (d in dirs)
+    for (modId in modIds)
     {
-      if (fileSystem.exists(pathMerge(id, d)))
+      var modDir = fileSystem.scanModDirectoriesForId(modId);
+
+      if (fileSystem.exists(pathMerge(id, modDir)))
       {
-        text = mergeText(text, id, d, getModText, parseRules);
+        text = mergeText(text, id, modId, getModText, parseRules);
       }
-      if (fileSystem.exists(pathAppend(id, d)))
+      if (fileSystem.exists(pathAppend(id, modDir)))
       {
-        text = appendText(text, id, d, getModText, parseRules);
+        text = appendText(text, id, modId, getModText, parseRules);
       }
     }
 
@@ -87,21 +94,16 @@ class Util
    * @param	mergeRules	formatting rules to help with merging
    * @return
    */
-  public static function mergeText(baseText:String, id:String, theDir:String = '', getModText:String->String->String, parseRules:ParseRules = null):String
+  public static function mergeText(baseText:String, id:String, modId:String = '', getModText:String->String->String, parseRules:ParseRules = null):String
   {
     var extension = uExtension(id, true);
     id = stripPrefix(id);
     var mergeFile = PolymodConfig.mergeFolder + sl() + id;
     // try the path first
-    var format:BaseParseFormat = parseRules.get(id);
-    if (format == null)
-    {
-      // try the extension then
-      format = parseRules.get(extension);
-    }
+    var format:BaseParseFormat = parseRules.get(id) ?? parseRules.get(extension) ?? parseRules.get('.$extension');
     if (format != null)
     {
-      var mergeText = getModText(mergeFile, theDir);
+      var mergeText = getModText(mergeFile, modId);
       return format.merge(baseText, mergeText, id);
     }
     else
@@ -112,20 +114,15 @@ class Util
     return baseText;
   }
 
-  public static function appendText(baseText:String, id:String, theDir:String, getModText:String->String->String, parseRules:ParseRules = null):String
+  public static function appendText(baseText:String, id:String, modId:String, getModText:String->String->String, parseRules:ParseRules = null):String
   {
     var extension = uExtension(id, true);
     id = stripPrefix(id);
     // try the path first
-    var format:BaseParseFormat = parseRules.get(id);
-    if (format == null)
-    {
-      // try the extension then
-      format = parseRules.get(extension);
-    }
+    var format:BaseParseFormat = parseRules.get(id) ?? parseRules.get(extension) ?? parseRules.get('.$extension');
     if (format != null)
     {
-      var appendText = getModText(Util.pathJoin(PolymodConfig.appendFolder, id), theDir);
+      var appendText = getModText(Util.pathJoin(PolymodConfig.appendFolder, id), modId);
       return format.append(baseText, appendText, id);
     }
     return baseText;
@@ -292,23 +289,32 @@ class Util
     return txt;
   }
 
-  public static inline function pathMerge(id:String, theDir:String = ''):String
+  public static inline function pathMerge(id:String, modDir:String = ''):String
   {
-    return pathSpecial(id, PolymodConfig.mergeFolder, theDir);
+    return appendPrefix(pathSpecial(id, PolymodConfig.mergeFolder, modDir), withTrailingSlash(Path.normalize(Polymod.modRoot)));
   }
 
-  private static inline function pathAppend(id:String, theDir:String = ''):String
+  private static inline function pathAppend(id:String, modDir:String = ''):String
   {
-    return pathSpecial(id, PolymodConfig.appendFolder, theDir);
+    return appendPrefix(pathSpecial(id, PolymodConfig.appendFolder, modDir), withTrailingSlash(Path.normalize(Polymod.modRoot)));
   }
 
   public static inline function stripPrefix(id:String, prefix:String = 'assets/'):String
   {
-    if (uIndexOf(id, prefix) == 0)
+    if (id.startsWith(prefix))
     {
-      id = uSubstring(id, 7);
+      return uSubstr(id, prefix.length);
     }
     return id;
+  }
+
+  public static inline function appendPrefix(id:String, prefix:String = 'assets/'):String
+  {
+    if (id.startsWith(prefix))
+    {
+      return id;
+    }
+    return prefix + id;
   }
 
   public static function pathSpecial(id:String, special:String = '', theDir:String = ''):String
@@ -363,6 +369,7 @@ class Util
     return '/';
   }
 
+  @:access(haxe.xml.Xml)
   public static inline function copyXml(data:Xml, parent:Xml = null):Xml
   {
     var c:Xml = null;
@@ -408,6 +415,33 @@ class Util
     }
     @:privateAccess c.parent = parent;
     return c;
+  }
+
+  public static function getZipFileTree(zipEntries:List<haxe.zip.Entry>):Map<String, Dynamic>
+  {
+    var tree:Map<String, Dynamic> = new Map<String, Dynamic>();
+
+    for (entry in zipEntries) {
+      var path = entry.fileName;
+
+      if (path == "" || path.endsWith("/")) continue;
+      var parts = path.split("/").filter(p -> p != "");
+      if (parts.length == 0) continue;
+
+      var current = tree;
+      for (dirName in parts) {
+        if (!current.exists(dirName)) {
+          current.set(dirName, new Map<String, Dynamic>());
+        }
+
+        current = cast current.get(dirName);
+      }
+
+      var fileName = parts[parts.length - 1];
+      current.set(fileName, fileName);
+    }
+
+    return tree;
   }
 
   /**
@@ -491,8 +525,7 @@ class Util
 
   public static function uExtension(str:String, lowerCase:Bool = false):String
   {
-    var i = uLastIndexOf(str, '.');
-    var extension = uSubstr(str, i + 1, uLength(str) - (i + 1));
+    var extension = Path.extension(str);
     if (lowerCase)
     {
       extension = extension.toLowerCase();
@@ -666,20 +699,45 @@ class Util
     return output;
   }
 
-  public static function indexOfInsens(arr:Array<String>, x:String, ?fromIndex:Int, ignoreConfig:Bool = false):Int
+  /**
+   * Traverses an `Array<String>` while ignoring case, returning the first occurrence of `x`.
+   * This function respects the value of `PolymodConfig.caseInsensitiveZipLoading`, unless `ignoreConfig` is true,
+   * where it will always act like `indexOf` instead.
+   * @param arr The string array to traverse.
+   * @param x The string to search for, disregarding case.
+   * @param fromIndex If specified, the search will begin from that index. See the base array equivalent for more details.
+   * @return An `Int`, representing the first occurrence of `x` in the array. Will be -1 if not found.
+   */
+  public static function indexOfInsens(arr:Array<String>, x:String, ?fromIndex:Int):Int
   {
-    if (!PolymodConfig.caseInsensitiveZipLoading && !ignoreConfig) return arr.indexOf(x, fromIndex);
-    x = x.toLowerCase();
-    for (i => s in arr)
+    if (arr.length == 0) return -1;
+    if (!PolymodConfig.caseInsensitiveZipLoading) return arr.indexOf(x, fromIndex);
+
+    var i:Int = fromIndex ?? 0;
+    if (i < 0)
     {
-      if (s.toLowerCase() == x) return i;
+      i += arr.length;
+      if (i < 0) i = 0;
+    }
+    x = x.toLowerCase();
+    while (i < arr.length)
+    {
+      if (arr[i].toLowerCase() == x) return i;
+      i++;
     }
     return -1;
   }
 
-  public static inline function containsInsens(arr:Array<String>, x:String, ignoreConfig:Bool = false):Bool
+  /**
+   * A shortcut for `indexOfInsens(...) != -1`, acting as an case-insensitive string existence check.
+   * @param arr The string array to traverse.
+   * @param x The string to search, disregarding case.
+   * @param ignoreConfig Whether to ignore the value of `Polymod.caseInsensitiveZipLoading`.
+   * @return A `Bool`, representing whether `x` is present in the array.
+   */
+  public static inline function containsInsens(arr:Array<String>, x:String):Bool
   {
-    return indexOfInsens(arr, x, ignoreConfig) != -1;
+    return indexOfInsens(arr, x) != -1;
   }
 
   public static function fetchCallStack(exception:Bool = true):String {
@@ -708,10 +766,32 @@ class Util
     return errorMessage;
   }
 
+  public static function getSuperClasses(obj:Dynamic):Array<String>
+  {
+    var cls = Type.getClass(obj) ?? Type.resolveClass(getTypeNameOf(obj));
+    if (cls == null) return [];
+
+    var superCls:Dynamic = Type.getSuperClass(cls);
+    if (superCls == null) return [];
+
+    var superClassList:Array<String> = [];
+    while (superCls != null)
+    {
+      superClassList.push(Type.getClassName(superCls));
+      superCls = Type.getSuperClass(superCls);
+    }
+    return superClassList;
+  }
+
   public static function getTypeNameOf(obj:Dynamic):String
   {
+    #if cpp
+    var direct:Null<Class<Dynamic>> = Type.getClass(obj);
+    if (direct != null) return Type.getClassName(direct);
+    #end
+
     var type = Type.typeof(obj);
-    return switch (type)
+    #if hl var result:String = #else return #end switch (type)
     {
       case TClass(cls):
         #if js
@@ -733,6 +813,35 @@ class Util
       default:
         Std.string(type);
     }
+    #if hl
+    return result.replace('$', '');
+    #end
+  }
+
+  public static function getScriptClassName(cls:Dynamic):Null<String>
+  {
+    var clsName:Null<String> = null;
+    if (Std.isOfType(cls, PolymodStaticClassReference))
+    {
+      clsName = cast(cls, PolymodStaticClassReference).getFullyQualifiedName();
+    }
+    else if (Std.isOfType(cls, PolymodScriptClass))
+    {
+      clsName = cast(cls, PolymodScriptClass).fullyQualifiedName;
+    }
+    else if (Std.isOfType(cls, String))
+    {
+      clsName = cast cls;
+      if (Interp.findScriptInterfaceDescriptor(clsName) != null)
+      {
+        return clsName;
+      }
+      else if (Interp.findScriptClassDescriptor(clsName) != null)
+      {
+        return clsName;
+      }
+    }
+    return clsName;
   }
 
   /**
@@ -742,6 +851,20 @@ class Util
    */
   public static function getFullClassName(clsDecl:ClassDecl):String
   {
-    return (clsDecl.pkg != null ? (clsDecl.pkg.join(".") + ".") : "") + clsDecl.name;
+    if (clsDecl.pkg != null && clsDecl.pkg.length > 0)
+    {
+      return clsDecl.pkg.join('.') + '.' + clsDecl.name;
+    }
+    return clsDecl.name;
+  }
+
+  /**
+   * Retrieves the full qualified name for a scripted enum declaration.
+   * @param enumDecl The enum declaration.
+   * @return String
+   */
+  public static function getFullEnumClass(enumDecl:EnumDecl):String
+  {
+    return enumDecl.pkg != null ? '${enumDecl.pkg.join('.')}.${enumDecl}' : enumDecl.name;
   }
 }

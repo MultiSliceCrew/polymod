@@ -1,0 +1,113 @@
+# Builds the sample projects on multiple targets to check for compiler errors.
+
+name: Build Samples
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        target: [cpp, html5, hl]
+      fail-fast: false
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+
+      - name: Setup Haxe
+        uses: FunkinCrew/ci-haxe@v3
+        with:
+          haxe-version: 4.3.7
+
+      - name: Cache Haxelibs
+        id: haxelibs-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ./samples/.haxelib
+            ./tests/.haxelib
+          key: haxelib-${{ hashFiles('samples/*/hmm.json', 'tests/hmm.json') }}
+          enableCrossOsArchive: true
+          restore-keys: |
+            haxelib-
+
+      - name: Setup hmm.json for Samples
+        working-directory: ./samples
+        run: haxe run.hxml
+
+      - name: Setup HMM
+        run: |
+          haxelib --global --quiet install hmm
+          haxelib --global --quiet run hmm setup
+
+      - name: Install sample dependencies
+        if: steps.haxelibs-cache.outputs.cache-hit != 'true'
+        working-directory: ./samples
+        run: |
+          hmm install --quiet
+
+      - uses: cargo-bins/cargo-binstall@v1.28.0
+      - name: Setup hmm-rs
+        run: cargo binstall hmm-rs --version 0.1.8 --locked
+
+      # Runs even on a cache hit: hmm-rs only installs what's missing or outdated,
+      # which also repoints the cached Polymod dev path at this checkout.
+      - name: Install HScript test dependencies
+        shell: bash -e {0}
+        working-directory: ./tests
+        run: yes d | hmm-rs install
+
+      - name: Set up Polymod as dev haxelib
+        if: steps.haxelibs-cache.outputs.cache-hit == 'true'
+        working-directory: ./samples
+        run: haxelib dev polymod ..
+
+      - name: Run HScript tests
+        if: matrix.os == 'ubuntu-latest' && matrix.target == 'hl'
+        run: bash test.sh
+
+      - name: Build Flixel Sample
+        working-directory: ./samples/flixel
+        run: haxelib run lime build ${{ matrix.target }} --no-output
+
+      - name: Build ZIP Flixel Sample
+        working-directory: ./samples/flixel_zip
+        run: haxelib run lime build ${{ matrix.target }} --no-output
+
+      - name: Build Heaps Sample
+        if: matrix.target == 'hl'
+        working-directory: ./samples/heaps
+        run: haxe hl.hxml
+
+      # The NME target seems to be in a pretty unusable state, so we will ignore errors for now.
+      - name: Build NME Sample
+        continue-on-error: true
+        if: matrix.target != 'hl' && matrix.target != 'html5'
+        working-directory: ./samples/nme
+        run: echo y | haxelib run nme build ${{ matrix.target }} --no-output
+
+      - name: Build OpenFL Sample
+        working-directory: ./samples/openfl
+        run: haxelib run openfl build ${{ matrix.target }} --no-output
+
+      - name: Build OpenFL (Firetongue) Sample
+        working-directory: ./samples/openfl_firetongue
+        run: haxelib run openfl build ${{ matrix.target }} --no-output
+
+      - name: Build OpenFL (HScript) Sample
+        working-directory: ./samples/openfl_hscript
+        run: haxelib run openfl build ${{ matrix.target }} --no-output
+
+      - name: Build OpenFL (HScript with Classes) Sample
+        working-directory: ./samples/openfl_hscript_class
+        run: haxelib run openfl build ${{ matrix.target }} --no-output

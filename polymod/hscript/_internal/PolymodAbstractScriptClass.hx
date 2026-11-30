@@ -11,7 +11,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
 {
   static final fieldsCache:ObjectMap<Dynamic, Array<String>> = new ObjectMap();
 
-  private function resolveField(name:String):Dynamic
+  private function resolveField(name:String, bypassAccessor:Bool = false, onlyCheckScripts:Bool = false):Dynamic
   {
     switch (name)
     {
@@ -26,9 +26,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       case _:
         if (this.findFunction(name) != null)
         {
-          return Reflect.makeVarArgs(function(args:Array<Dynamic>) {
-            return this.callFunction(name, args);
-          });
+          return this._cachedFunctionCalls.get(name);
         }
         else if (this.findVar(name) != null)
         {
@@ -37,23 +35,25 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
           @:privateAccess
           switch (v.get)
           {
-            case "get":
+            case "get" if (!bypassAccessor):
               final getName = 'get_$name';
               if (!this._interp._propTrack.exists(getName))
               {
                 this._interp._propTrack.set(getName, true);
                 var r:Dynamic = null;
                 // Children may override it
-                if (this.topASC != null && this.topASC.findFunction(getName) != null)
+                // Go from top to bottom when field searching.
+                var topASC = this.getMostTopASC();
+                while (topASC != null)
                 {
-                  r = this.topASC.callFunction(getName);
+                  if (topASC.findFunction(getName) != null)
+                  {
+                    r = topASC.callFunction(getName);
+                    this._interp._propTrack.remove(getName);
+                    return r;
+                  }
+                  topASC = topASC.superClass;
                 }
-                else
-                {
-                  r = this.callFunction(getName);
-                }
-                this._interp._propTrack.remove(getName);
-                return r;
               }
               else
               {
@@ -83,7 +83,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
         {
           return this._interp.error(EInvalidAccess(name));
         }
-        else if (Type.getClass(this.superClass) == null)
+        else if (Type.getClass(this.superClass) == null && !onlyCheckScripts)
         {
           // Anonymous structure
           if (Reflect.hasField(this.superClass, name))
@@ -101,16 +101,26 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
           var superScriptClass:PolymodAbstractScriptClass = cast(this.superClass, PolymodScriptClass);
           try
           {
+            superScriptClass.inBypassAccessor = bypassAccessor;
+            superScriptClass.scriptOnly = onlyCheckScripts;
             return superScriptClass.fieldRead(name);
           }
           catch (e:Dynamic) {}
         }
-        else
+        else if (!onlyCheckScripts)
         {
           // Class object
+
+          // Check blacklist
+          var oCls:String = Util.getTypeNameOf(this.superClass);
+          if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls)?.contains(name))
+          {
+            return this._interp.error(EBlacklistedField(name));
+          }
+
           try
           {
-            return getClassObjectField(this.superClass, name);
+            return getClassObjectField(this.superClass, name, bypassAccessor);
           }
           catch (e:String)
           {
@@ -119,20 +129,18 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
         }
     }
 
-    if (this.superClass == null)
-    {
-      throw "field '" + name + "' does not exist in script class '" + this.fullyQualifiedName + "'";
-    }
-    else
-    {
-      throw "field '" + name + "' does not exist in script class '" + this.fullyQualifiedName + "' or super class '"
-        + Type.getClassName(Type.getClass(this.superClass)) + "'";
-    }
+    throw 'field "$name" does not exist in script class "${this.fullyQualifiedName}"${this.superClass == null ? '' : ' or super class "${Type.getClassName(Type.getClass(this.superClass))}"'}';
   }
 
   @:op(a.b) public function fieldRead(name:String):Dynamic
   {
-    return resolveField(name);
+    var bypassAccessor = this.inBypassAccessor;
+    this.inBypassAccessor = false;
+
+    var onlyCheckScripts:Bool = this.scriptOnly;
+    this.scriptOnly = false;
+
+    return resolveField(name, bypassAccessor, onlyCheckScripts);
   }
 
   public function fieldExists(name:String):Bool
@@ -141,6 +149,8 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
     if (KNOWN_FIELDS.contains(name)) return true;
 
     // Check the script.
+    var onlyCheckScripts:Bool = this.scriptOnly;
+    this.scriptOnly = false;
 
     if (this.findFunction(name) != null) return true;
     if (this.findVar(name) != null) return true;
@@ -150,7 +160,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
     if (this.superClass == null) return false;
 
     // Anonymous structure
-    if (Type.getClass(this.superClass) == null)
+    if (Type.getClass(this.superClass) == null && !onlyCheckScripts)
     {
       return Reflect.hasField(this.superClass, name);
     }
@@ -160,17 +170,24 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
     {
       var superScriptClass:PolymodAbstractScriptClass = cast(this.superClass, PolymodScriptClass);
       // Yay recursion!
+      superScriptClass.scriptOnly = onlyCheckScripts;
       return superScriptClass.fieldExists(name);
     }
 
     // Script extends a class object, use standard reflection
-    if (hasClassObjectField(this.superClass, name)) return true;
+    if (!onlyCheckScripts && hasClassObjectField(this.superClass, name)) return true;
 
     return false;
   }
 
   @:op(a.b) public function fieldWrite(name:String, value:Dynamic):Null<Dynamic>
   {
+    var bypassAccessor = this.inBypassAccessor;
+    this.inBypassAccessor = false;
+
+    var onlyInScripts:Bool = this.scriptOnly;
+    this.scriptOnly = false;
+
     if (this.findVar(name) != null)
     {
       var decl = this.findVar(name, true);
@@ -182,23 +199,25 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       @:privateAccess
       switch (decl.set)
       {
-        case "set":
+        case "set" if (!bypassAccessor):
           final setName = 'set_$name';
           if (!this._interp._propTrack.exists(setName))
           {
             this._interp._propTrack.set(setName, true);
             var r:Dynamic = null;
             // Children may override it
-            if (this.topASC != null && this.topASC.findFunction(setName) != null)
+            // Go from top to bottom when field searching.
+            var topASC = this.getMostTopASC();
+            while (topASC != null)
             {
-              r = this.topASC.callFunction(setName, [value]);
+              if (topASC.findFunction(setName) != null)
+              {
+                r = topASC.callFunction(setName, [value]);
+                this._interp._propTrack.remove(setName);
+                return r;
+              }
+              topASC = topASC.superClass;
             }
-            else
-            {
-              r = this.callFunction(setName, [value]);
-            }
-            this._interp._propTrack.remove(setName);
-            return r;
           }
 
         case "never" | "null":
@@ -208,11 +227,32 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       this._interp.variables.set(name, value);
       return value;
     }
+    else if (this.findFunction(name) != null)
+    {
+      var fnDecl = this.findFunction(name, true);
+
+      if (fnDecl.isdynamic)
+      {
+        if (!Reflect.isFunction(value))
+        {
+          return this._interp.error(EInvalidAccess(name));
+        }
+
+        this._interp.functions.set(name, value);
+        return value;
+      }
+      else
+      {
+        return this._interp.error(EInvalidAccess(name));
+      }
+    }
     else if (this.superClass != null && Std.isOfType(this.superClass, PolymodScriptClass))
     {
       var superScriptClass:PolymodAbstractScriptClass = cast(this.superClass, PolymodScriptClass);
       try
       {
+        superScriptClass.inBypassAccessor = bypassAccessor;
+        superScriptClass.scriptOnly = onlyInScripts;
         return superScriptClass.fieldWrite(name, value);
       }
       catch (e:Dynamic) {}
@@ -220,8 +260,16 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
     else
     {
       // Class object
+
+      // Check blacklist
+      var oCls:String = Util.getTypeNameOf(this.superClass);
+      if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls)?.contains(name))
+      {
+        return this._interp.error(EBlacklistedField(name));
+      }
+      
       try {
-        if (setClassObjectField(this.superClass, name, value))
+        if (!onlyInScripts && setClassObjectField(this.superClass, name, value, bypassAccessor))
         {
           return value;
         }
@@ -236,14 +284,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       }
     }
 
-    if (this.superClass == null)
-    {
-      return this._interp.error(EInvalidAccess(name));
-    }
-    else
-    {
-      return this._interp.error(EInvalidAccess(name));
-    }
+    return this._interp.error(EInvalidAccess(name));
 
     trace('fieldWrite() fallthrough???');
     return null;
@@ -283,12 +324,17 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
     return fields;
   }
 
-  static function getClassObjectField(o:Dynamic, field:String):Null<Dynamic>
+  static function getClassObjectField(o:Dynamic, field:String, bypassAccessor:Bool = false):Null<Dynamic>
   {
     if (Util.getTypeNameOf(o) == "Object") return Reflect.getProperty(o, field);
 
     var fields = retrieveClassObjectFields(o);
-    if (fields.contains(field) || fields.contains('get_$field')) return Reflect.getProperty(o, field);
+    if (fields.contains(field) || fields.contains('get_$field'))
+    {
+      if (bypassAccessor) return Reflect.field(o, field);
+      else
+        return Reflect.getProperty(o, field);
+    }
 
     throw 'No such field $field';
   }
@@ -300,9 +346,10 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
    * @param o The object to modify.
    * @param field The name of the field to modify.
    * @param value The value to assign to the field.
+   * @param bypassAccessor Whether to bypass the set function if it exists.
    * @return `true` for success.
    */
-  public static function setClassObjectField(o:Dynamic, field:String, value:Dynamic):Bool
+  public static function setClassObjectField(o:Dynamic, field:String, value:Dynamic, bypassAccessor:Bool = false):Bool
   {
     if (Util.getTypeNameOf(o) == "Object") {
       Reflect.setProperty(o, field, value);
@@ -326,7 +373,9 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       var fields = retrieveClassFields(o);
       if (fields.contains(field) || fields.contains('set_$field'))
       {
-        Reflect.setProperty(o, field, value);
+        if (bypassAccessor) Reflect.setField(o, field, value);
+        else
+          Reflect.setProperty(o, field, value);
         return true;
       }
     } else {
@@ -334,7 +383,9 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       var fields = retrieveClassObjectFields(o);
       if (fields.contains(field) || fields.contains('set_$field'))
       {
-        Reflect.setProperty(o, field, value);
+        if (bypassAccessor) Reflect.setField(o, field, value);
+        else
+          Reflect.setProperty(o, field, value);
         return true;
       }
     }

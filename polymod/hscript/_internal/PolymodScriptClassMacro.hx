@@ -11,8 +11,8 @@ import polymod.util.MacroUtil;
 using StringTools;
 
 /**
- * Provides a macro which, after types are generated, populates a list of classes which extend `polymod.hscript.HScriptedClass`.
- * We have to do weird shenanigans to make the data accessible at runtime though.
+ * Provides a macro which, generates implementations of types so that they can be usable by HScript.
+ * We have to do weird shenanigans to make them accessible at runtime though.
  */
 class PolymodScriptClassMacro
 {
@@ -20,23 +20,6 @@ class PolymodScriptClassMacro
    * The name for the Haxe resource that stores Generation Metadata.
    */
   static inline final METADATA_RESOURCE_NAME:String = 'PolymodScriptClassMacro_METADATA';
-
-  /**
-   * Returns a `Map<String, Class<Dynamic>>` which maps superclass paths to scripted classes.
-   * So `class ScriptedStage extends Stage implements HScriptable` will be `"Stage" -> ScriptedStage`
-   *
-   * @return An expression containing a map of superclasses to their scripted classes
-   */
-  public static macro function listHScriptedClasses():ExprOf<Map<String, Class<Dynamic>>>
-  {
-    if (!onGenerateCallbackRegistered)
-    {
-      onGenerateCallbackRegistered = true;
-      haxe.macro.Context.onGenerate(onGenerate);
-    }
-
-    return macro polymod.hscript._internal.PolymodScriptClassMacro.fetchHScriptedClasses();
-  }
 
   /**
    * @return An expression containing a map of abstract classes to their implementations
@@ -73,18 +56,63 @@ class PolymodScriptClassMacro
     return macro polymod.hscript._internal.PolymodScriptClassMacro.fetchTypedefs();
   }
 
+  /**
+   * @return An expression containing a mapping of each package to what classes are in said package.
+   */
+  public static macro function listPackagesList():ExprOf<Map<String, Array<String>>>
+  {
+    if (!onGenerateCallbackRegistered)
+    {
+      onGenerateCallbackRegistered = true;
+      haxe.macro.Context.onGenerate(onGenerate);
+    }
+
+    return macro polymod.hscript._internal.PolymodScriptClassMacro.fetchPackagesList();
+  }
+
+  /**
+   * @return An expression containing a map of each interface package name and the data for it needed for it to be constructed at runtime.
+   */
+  public static macro function listInterfaceImpls():ExprOf<Map<String, Array<Dynamic>>>
+  {
+    if (!onGenerateCallbackRegistered)
+    {
+      onGenerateCallbackRegistered = true;
+      haxe.macro.Context.onGenerate(onGenerate);
+    }
+    return macro polymod.hscript._internal.PolymodScriptClassMacro.fetchInterfaceImpls();
+  }
+
+  /**
+   * @return An expression containing a map of each class package and the interfaces it extends.
+   * We aren't able to resolve this at runtime so we use a macro.
+   */
+  public static macro function listClassesExtendingInterfaces():ExprOf<Map<String, Array<String>>>
+  {
+    if (!onGenerateCallbackRegistered)
+    {
+      onGenerateCallbackRegistered = true;
+      haxe.macro.Context.onGenerate(onGenerate);
+    }
+    return macro polymod.hscript._internal.PolymodScriptClassMacro.fetchClassesExtendingInterfaces();
+  }
+
+
   #if macro
   static var onGenerateCallbackRegistered:Bool = false;
   static var onAfterTypingCallbackRegistered:Bool = false;
+  static var packageEntries:Map<String, Array<String>> = [];
 
   static function onGenerate(allTypes:Array<haxe.macro.Type>)
   {
-    // Reset these, since onGenerate persists across multiple builds.
-    var hscriptedClassType:ClassType = MacroUtil.getClassType('polymod.hscript.HScriptedClass');
+    packageEntries.clear();
 
-    var hscriptedClassEntries:Array<Array<String>> = [];
+    // Reset these, since onGenerate persists across multiple builds.
     var abstractImplEntries:Array<Array<String>> = [];
     var typedefEntries:Array<Array<String>> = [];
+    var interfaces:Map<String, Array<Dynamic>> = [];
+    var classesExtendingInterfaces:Map<String, Array<String>> = [];
+    var interfaceCount:Int = 0;
 
     var startTime:Float = Sys.time();
 
@@ -96,23 +124,116 @@ class PolymodScriptClassMacro
           // Parse classes to check if they are `HScriptedClass` implementations, for processing later.
 
           var classType:ClassType = t.get();
-          var classPath:String = '${classType.pack.concat([classType.name]).join(".")}';
+          var classPack:String = classType.pack.join('.');
+          var classPath:String = t.toString();
 
           if (classType.isInterface)
           {
-            // Ignore interfaces.
+            var interfacePath:String = t.toString();
+
+            if (_params.length > 0) continue;
+
+            var interfaceFields:Array<ClassField> = classType.fields.get();
+            var staticFields:Array<ClassField> = classType.statics.get();
+            var extend:Array<String> = [for (inter in classType.interfaces) inter.t.toString()];
+
+            // We can't use the typedefs from `Expr` as they throw an error, so we have to define our own info to process later.
+            var fieldDecls:Array<InterfaceFieldDecl> = [];
+
+            for (field in interfaceFields)
+            {
+              if (field.meta.get().length > 0) continue;
+
+              var fieldAccess:Array<String> = [];
+              var fieldKind:Null<String> = null;
+              var fieldKindParams:Dynamic = null;
+
+              if (field.isPublic)
+                fieldAccess.push('public');
+              else
+                fieldAccess.push('private');
+
+              if (staticFields.contains(field))
+                fieldAccess.push('static');
+
+              switch (field.kind)
+              {
+                case FVar(read, write):
+                  var getAccess = fetchVarAccess(read);
+                  var setAccess = fetchVarAccess(write);
+
+                  fieldKind = 'var';
+                  fieldKindParams = {
+                    get: getAccess ?? 'get',
+                    set: setAccess ?? 'set',
+                    isFinal: field.isFinal,
+                  }
+                case FMethod(k):
+                  if (k != MethNormal) continue;
+
+                  var args:Array<String> = [];
+                  switch (field.type)
+                  {
+                    case TFun(funcArgs, ret):
+                      for (arg in funcArgs)
+                      {
+                        args.push(arg.name);
+                      }
+                    default:
+                  }
+                  fieldKind = 'method';
+                  fieldKindParams = {
+                    args: args,
+                  }
+              }
+
+              var fieldDecl:InterfaceFieldDecl = {
+                name: field.name,
+                access: fieldAccess,
+                kind: fieldKind,
+                kindParams: fieldKindParams,
+              }
+              fieldDecls.push(fieldDecl);
+            }
+            interfaceCount++;
+            interfaces.set(interfacePath, [fieldDecls, extend]);
           }
-          else if (MacroUtil.implementsInterface(classType, hscriptedClassType))
+          else
           {
-            var superClass:Null<ClassType> = classType.superClass != null ? classType.superClass.t.get() : null;
+            var interfacesImplemented:Array<Ref<ClassType>> = [for (inter in classType.interfaces) inter.t];
+            var superCls:ClassType = classType.superClass?.t?.get() ?? null;
+            while (superCls != null)
+            {
+              var superClassInterfaces:Array<Ref<ClassType>> = [for (inter in superCls.interfaces) inter.t];
+              interfacesImplemented = interfacesImplemented.concat(superClassInterfaces);
 
-            if (superClass == null) throw 'No superclass for ' + classPath;
+              superCls = superCls.superClass?.t?.get() ?? null;
+            }
 
-            var superClassPath:String = '${superClass.pack.concat([superClass.name]).join(".")}';
-            var entryData = [superClassPath, classPath];
-            hscriptedClassEntries.push(entryData);
+            // Only append classes that actually implement interfaces.
+            if (interfacesImplemented.length > 0)
+            {
+              // Store all unique interfaces that this class has.
+              var extend:Array<String> = [];
+              for (implement in interfacesImplemented)
+              {
+                if (implement.get().params.length > 0) continue;
+
+                var interfacePath:String = implement.toString();
+
+                if (!extend.contains(interfacePath)) extend.push(interfacePath);
+
+                var superInterfaces:Array<String> = MacroUtil.listSuperInterfaces(implement.get());
+                for (superInt in superInterfaces)
+                {
+                  if (!extend.contains(superInt)) extend.push(superInt);
+                }
+              }
+              classesExtendingInterfaces.set(classPath, extend);
+            }
           }
 
+          addPackageClass(classPack, classPath);
         case TType(t, _params):
           var typedefPath:String = t.toString();
           var typedefTarget:Type = Context.followWithAbstracts(type);
@@ -135,7 +256,7 @@ class PolymodScriptClassMacro
               var entryData = [typedefPath, targetPath];
 
               typedefEntries.push(entryData);
-
+              addPackageClass(t.get().pack.join('.'), targetPath);
             case TEnum(t, _params):
               var targetEnum:EnumType = t.get();
               var targetEnumPath:String = '${targetEnum.pack.concat([targetEnum.name]).join(".")}';
@@ -143,7 +264,7 @@ class PolymodScriptClassMacro
               var entryData = [typedefPath, targetEnumPath];
 
               typedefEntries.push(entryData);
-
+              addPackageClass(targetEnum.pack.join('.'), targetEnumPath);
             case TInst(t, _params):
               var targetClass:ClassType = t.get();
               var targetClassPath:String = '${targetClass.pack.concat([targetClass.name]).join(".")}';
@@ -151,7 +272,7 @@ class PolymodScriptClassMacro
               var entryData = [typedefPath, targetClassPath];
 
               typedefEntries.push(entryData);
-
+              addPackageClass(targetClass.pack.join('.'), targetClassPath);
             default:
               // Unknown typedef target type?
               trace('TYPEDEF: ${typedefPath} -> ${typedefTarget}');
@@ -162,6 +283,7 @@ class PolymodScriptClassMacro
 
           var abstractPath:String = t.toString();
           var abstractType = t.get();
+          var abstractPack:String = abstractType.pack.join('.');
           var abstractImpl = abstractType.impl?.get();
 
           if (abstractImpl == null)
@@ -189,15 +311,18 @@ class PolymodScriptClassMacro
           ];
 
           abstractImplEntries.push(entryData);
+          addPackageClass(abstractPack, abstractPath);
         default:
           continue;
       }
     }
 
     var metaData = {
-      hscriptedClasses: hscriptedClassEntries,
       abstractImpls: abstractImplEntries,
-      typedefs: typedefEntries
+      typedefs: typedefEntries,
+      packages: packageEntries,
+      interfaceEntries: interfaces,
+      extendingInterfaces: classesExtendingInterfaces,
     };
 
     var metaDataHXSF = haxe.Serializer.run(metaData);
@@ -208,9 +333,9 @@ class PolymodScriptClassMacro
     var duration:Float = endTime - startTime;
 
     Context.info('PolymodScriptClassMacro: '
-      + 'Registered ${hscriptedClassEntries.length} HScriptedClasses, '
-      + '${abstractImplEntries.length} abstract impls, '
-      + '${typedefEntries.length} typedefs '
+      + 'Registered ${abstractImplEntries.length} abstract impls, '
+      + '${typedefEntries.length} typedefs, '
+      + '${interfaceCount} interfaces '
       + 'in ${duration} sec.',
       Context.currentPos());
   }
@@ -243,7 +368,8 @@ class PolymodScriptClassMacro
             var abstractImplStatics:Array<ClassField> = abstractImplType.statics.get();
 
             var isAbstractImplExtern = abstractImplType.isExtern;
-            if (isAbstractImplExtern) {
+            if (isAbstractImplExtern)
+            {
               // TODO: abstract externs tend to be problematic and cause lots of build errors,
               // so we just skip them for now. If you can find a fix, feel free.
               continue;
@@ -465,38 +591,42 @@ class PolymodScriptClassMacro
       Context.info('PolymodScriptClassMacro: Created ${count} custom abstract implementations in ${duration} sec.', Context.currentPos());
     }
   }
+
+  static function addPackageClass(pack:String, cls:String):Void
+  {
+    if (pack.indexOf('.') == -1) return; // Don't store classes without a package.
+    if (pack.startsWith('polymod.')) return; // Exclude polymod classes.
+    if (cls.endsWith('_Impl_')) return; // Exclude implementation classes.
+
+    var list:Array<String> = packageEntries.get(pack) ?? [];
+    if (!list.contains(cls))
+    {
+      list.push(cls);
+      packageEntries.set(pack, list);
+    }
+  }
+
+  static function fetchVarAccess(access:haxe.macro.Type.VarAccess):Null<String>
+  {
+    return switch (access)
+    {
+      case AccNormal: 'default';
+      case AccNo: 'null';
+      case AccNever: 'never';
+      default: null;
+    }
+  }
   #end
 
-  public static function fetchHScriptedClasses():Map<String, Class<Dynamic>>
+  static var _metadata:Dynamic = null;
+
+  static function fetchMetadata():Dynamic
   {
-    var metaData = fetchMetadata();
+    if (_metadata != null) return _metadata;
 
-    if (metaData.hscriptedClasses != null)
-    {
-      var result:Map<String, Class<Dynamic>> = [];
-
-      // Each element is formatted as `[superClassPath, classPath]`.
-
-      var hscriptedClasses:Array<Array<String>> = cast metaData.hscriptedClasses;
-      for (element in hscriptedClasses)
-      {
-        if (element.length != 2)
-        {
-          throw 'Malformed element in hscriptedClasses: ' + element;
-        }
-
-        var superClassPath:String = element[0];
-        var classPath:String = element[1];
-        var classType:Class<Dynamic> = cast Type.resolveClass(classPath);
-        result.set(superClassPath, classType);
-      }
-
-      return result;
-    }
-    else
-    {
-      throw 'No hscriptedClasses found in PolymodScriptClassMacro!';
-    }
+    var metaDataHXSF:String = haxe.Resource.getString(METADATA_RESOURCE_NAME);
+    _metadata = haxe.Unserializer.run(metaDataHXSF);
+    return _metadata;
   }
 
   public static function fetchAbstractImpls():Map<String, AbstractImplEntry>
@@ -586,14 +716,29 @@ class PolymodScriptClassMacro
     }
   }
 
-  static var _metadata:Dynamic = null;
-  static function fetchMetadata():Dynamic
+  public static function fetchPackagesList():Map<String, Array<String>>
   {
-    if (_metadata != null) return _metadata;
+    var metaData = fetchMetadata();
 
-    var metaDataHXSF:String = haxe.Resource.getString(METADATA_RESOURCE_NAME);
-    _metadata = haxe.Unserializer.run(metaDataHXSF);
-    return _metadata;
+    if (metaData.packages != null)
+    {
+      return metaData.packages;
+    }
+    return [];
+  }
+
+  public static function fetchInterfaceImpls():Map<String, Array<Dynamic>>
+  {
+    var metadata = fetchMetadata();
+
+    return metadata.interfaceEntries;
+  }
+
+  public static function fetchClassesExtendingInterfaces():Map<String, Array<String>>
+  {
+    var metadata = fetchMetadata();
+
+    return metadata.extendingInterfaces;
   }
 
   #if js
@@ -622,3 +767,12 @@ typedef AbstractImplEntry =
   cls:Class<Dynamic>,
   polymodCls:Null<Class<Dynamic>>,
 };
+
+
+typedef InterfaceFieldDecl =
+{
+  var name:String;
+  var access:Array<String>;
+  var kind:String;
+  var kindParams:Dynamic;
+}

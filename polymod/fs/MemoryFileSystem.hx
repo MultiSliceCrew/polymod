@@ -2,11 +2,12 @@ package polymod.fs;
 
 import haxe.io.Bytes;
 import haxe.io.Path;
-import polymod.Polymod;
-import polymod.fs.PolymodFileSystem;
 import polymod.util.Util;
-import polymod.util.VersionUtil;
-import thx.semver.VersionRule;
+import polymod.fs.PolymodFileSystem.PolymodFileSystemParams;
+
+#if lime
+import lime.app.Future;
+#end
 
 /**
  * This simple virtual file system demonstrates that anything can be used
@@ -20,11 +21,10 @@ import thx.semver.VersionRule;
  * Using this file system directly is not recommended, as it is not optimized for native platforms.
  * If you can use a native file system, use `SysFileSystem` or `ZipFileSystem` instead.
  */
-class MemoryFileSystem implements IFileSystem
+class MemoryFileSystem extends BaseFileSystem
 {
-  var files = new Map<String, Bytes>();
+  var files:Map<String, Bytes> = [];
   var directories:Array<String> = [];
-  var modRoot:String = "";
 
   /**
    * Receive parameters to instantiate the MemoryFileSystem.
@@ -32,7 +32,8 @@ class MemoryFileSystem implements IFileSystem
   public function new(params:PolymodFileSystemParams)
   {
     // No-op constructor.
-    modRoot = (params.modRoot == null) ? "" : params.modRoot;
+    params.modRoot ??= '';
+    super(params);
   }
 
   /**
@@ -56,6 +57,8 @@ class MemoryFileSystem implements IFileSystem
 
   /**
    * Call this function to remove a given file from the virtual file system.
+   *
+   * @param path The path name of the file to remove.
    */
   public function removeFile(path:String):Void
   {
@@ -67,24 +70,40 @@ class MemoryFileSystem implements IFileSystem
    */
   public function clear():Void
   {
-    files = new Map<String, Bytes>();
+    files.clear();
     directories = [];
   }
 
-  public function exists(path:String)
+  /**
+   * Returns whether the file or directory at the given path exists.
+   *
+   * @param path The path to check.
+   * @return Whether there is a file or directory there.
+   */
+  public function exists(path:String):Bool
   {
     path = Path.removeTrailingSlashes(path);
     return files.exists(path) || directories.contains(path); // checks both files and folders
   }
 
-  public function isDirectory(path:String)
+  /**
+   * Returns whether the provided path is a directory.
+   *
+   * @param path The path to check.
+   * @return Whether the path is a directory.
+   */
+  public function isDirectory(path:String):Bool
   {
     path = Path.removeTrailingSlashes(path);
     return directories.indexOf(path) != -1;
   }
 
   /**
-   * List all files AND directories at the given path.
+   * Returns a list of files and folders contained within the provided directory path.
+   * Does not return files in subfolders, use readDirectoryRecursive for that.
+   *
+   * @param path The path to check.
+   * @return An array of file paths and folder paths.
    */
   public function readDirectory(path:String):Array<String>
   {
@@ -114,35 +133,80 @@ class MemoryFileSystem implements IFileSystem
   }
 
   /**
-   * Directly retrieve the text contents of a file.
+   * Returns the content of a given file as Bytes.
    *
-   * @param path The path name of the file to read.
-   * @return The text contents of the file.
+   * @param path The file to read.
+   * @return The byte content of the file, or `null` if the file can't be found.
    */
-  public function getFileContent(path:String):Null<String>
-  {
-    var fileBytes = getFileBytes(path);
-    if (fileBytes == null) return null;
-    return fileBytes.toString();
-  }
-
-  /**
-   * Directly retrieve the binary contents of a file.
-   *
-   * @param path The path name of the file to read.
-   * @return The contents of the file as Bytes.
-   */
-  public function getFileBytes(path:String):Bytes
+  public function getFileBytes(path:String):Null<Bytes>
   {
     return files.get(path);
   }
 
+  #if lime
   /**
-   * List all files at or below the given path.
-       *
-       * @param path The path name of the directory to read.
+   * Load the byte data for a file asynchronously.
+   *
+   * @param path The path to retrieve byte data from.
+   * @return A future which returns the file bytes.
    */
-  public function readDirectoryRecursive(path:String)
+  override public function loadFileBytes(path:String):Future<Bytes>
+  {
+    var performWork:Void->Bytes = () -> {
+      var result = getFileBytes(path);
+      if (result == null)
+      {
+        throw 'Could not load file bytes $path';
+      }
+      return result;
+    };
+
+    return new Future(performWork, true);
+  }
+  #end
+
+  /**
+   * Get the byte data for a file from a specific mod.
+   *
+   * @param path The path to retrieve byte data from, relative to the asset root.
+   * @param modId A specific mod ID to retrieve an asset from.
+   * @return The file bytes, or `null` if it couldn't be fetched.
+   */
+  override public function getFileBytesByModId(path:String, modId:String):Null<Bytes>
+  {
+    var modDir:Null<String> = scanModDirectoriesForId(modId);
+    if (modDir == null) return null;
+    var relativeDir = Util.pathJoin(modRoot, modDir);
+
+    return getFileBytes(Util.pathJoin(relativeDir, path));
+  }
+
+  #if lime
+  /**
+   * Load the byte data for a file from a specific mod, asynchronously.
+   *
+   * @param path The path to retrieve byte data from, relative to the asset root.
+   * @param modId A specific mod ID to retrieve an asset from.
+   * @return A future which returns the file bytes.
+   */
+  override public function loadFileBytesByModId(path:String, modId:String):Future<Bytes>
+  {
+    var modDir:Null<String> = scanModDirectoriesForId(modId);
+    if (modDir == null) return null;
+    var relativeDir = Util.pathJoin(modRoot, modDir);
+
+    return loadFileBytes(Util.pathJoin(relativeDir, path));
+  }
+  #end
+
+  /**
+   * Returns a list of files contained within the provided directory path.
+   * Checks all subfolders recursively. Returns only files.
+   *
+   * @param path The path to check.
+   * @return An array of file paths.
+   */
+  public function readDirectoryRecursive(path:String):Array<String>
   {
     path = Path.removeTrailingSlashes(path);
     var result = [];
@@ -160,87 +224,5 @@ class MemoryFileSystem implements IFileSystem
     // 	return dir.indexOf(path) == 0;
     // }));
     return result;
-  }
-
-  public function scanMods(?apiVersionRule:VersionRule):Array<ModMetadata>
-  {
-    if (apiVersionRule == null) apiVersionRule = VersionUtil.DEFAULT_VERSION_RULE;
-
-    var dirs = readDirectory(modRoot);
-    var result:Array<ModMetadata> = [];
-    for (dir in dirs)
-    {
-      var testDir = Util.pathJoin(modRoot, dir);
-
-      if (!exists(testDir)) continue;
-
-      if (!isDirectory(testDir)) continue;
-
-      var meta:ModMetadata = getMetadataByDir(dir, PolymodErrorOrigin.SCAN);
-
-      if (meta == null) continue;
-
-      if (!VersionUtil.match(meta.apiVersion, apiVersionRule)) continue;
-
-      result.push(meta);
-    }
-
-    return result;
-  }
-
-  @:deprecated("getMetadata is deprecated, use getMetadataByDir")
-  public function getMetadata(dirName:String, ?origin:PolymodErrorOrigin):Null<ModMetadata>
-  {
-    return getMetadataByDir(dirName, origin);
-  }
-
-  public function getMetadataByDir(dirName:String, ?origin:PolymodErrorOrigin):Null<ModMetadata>
-  {
-    var modpath = Util.pathJoin(modRoot, dirName);
-    if (exists(modpath))
-    {
-      var meta:ModMetadata = null;
-
-      var metaFile = Util.pathJoin(modpath, PolymodConfig.modMetadataFile);
-      var iconFile = Util.pathJoin(modpath, PolymodConfig.modIconFile);
-
-      if (!exists(metaFile))
-      {
-        Polymod.warning(MOD_MISSING_METADATA, 'Could not find mod metadata file: $metaFile', origin);
-        return null;
-      }
-      else
-      {
-        var metaText = getFileContent(metaFile);
-        meta = ModMetadata.fromJsonStr(metaText, origin);
-        if (meta == null) return null;
-
-        meta.id = meta.id == '' ? dirName : meta.id;
-        meta.dirName = dirName;
-        meta.modPath = modpath;
-      }
-
-      if (!exists(iconFile))
-      {
-        Polymod.warning(MOD_MISSING_ICON, 'Could not find mod icon file: $iconFile', origin);
-      }
-      else
-      {
-        var iconBytes = getFileBytes(iconFile);
-        meta.icon = iconBytes;
-        meta.iconPath = iconFile;
-      }
-      return meta;
-    }
-    else
-    {
-      Polymod.error(MOD_MISSING_DIRECTORY, 'Could not find mod directory: $dirName', origin);
-    }
-    return null;
-  }
-
-  public function getMetadataById(modId:String, ?origin:PolymodErrorOrigin):Null<ModMetadata>
-  {
-    return null;
   }
 }

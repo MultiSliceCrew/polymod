@@ -64,14 +64,16 @@ class DependencyUtil
           Polymod.warning(MOD_DEPENDENCY_UNMET, 'Skipping mod "${currentMod.id}", required dependency "${depId}" not found.', INIT);
           currentModMissingDep = true;
           break;
-        } else {
-          if (VersionUtil.match(depMod.modVersion, depVersionRule)) {
-            // The dependency is met!
-            continue;
-          } else {
-            Polymod.warning(MOD_DEPENDENCY_UNMET, 'Skipping mod "${currentMod.id}", required dependency "${depId}" has version "${depMod.modVersion}" but we need "${depVersionRule}".', INIT);
-          }
         }
+
+        if (depMod.isModCompatible(depVersionRule)) {
+          // The dependency is met!
+          continue;
+        }
+
+        Polymod.warning(MOD_DEPENDENCY_UNMET, 'Skipping mod "${currentMod.id}", required dependency "${depId}" has version "${depMod.modVersion}" but we need "${depVersionRule}".', INIT);
+        currentModMissingDep = true;
+        break;
       }
 
       if (!currentModMissingDep) result.push(currentMod);
@@ -113,7 +115,7 @@ class DependencyUtil
       {
         Polymod.error(MOD_DEPENDENCY_UNMET, 'Dependency "${depModId}" not found.', INIT);
         return false;
-      } else if (VersionUtil.match(depMod.modVersion, depRule))
+      } else if (depMod.isModCompatible(depRule))
       {
         // If the dependency is found, validate the version rule.
         continue;

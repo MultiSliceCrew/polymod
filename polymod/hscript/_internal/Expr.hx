@@ -48,8 +48,8 @@ enum Expr
 {
   EConst(c:Const);
   EIdent(v:String);
-  EVar(n:String, ?t:CType, ?e:Expr);
-  EFinal(n:String, ?t:CType, ?e:Expr);
+  EVar(n:String, ?t:CType, ?e:Expr, ?s:Bool);
+  EFinal(n:String, ?t:CType, ?e:Expr, ?s:Bool);
   EParent(e:Expr);
   EBlock(e:Array<Expr>);
   EField(e:Expr, f:String);
@@ -66,12 +66,13 @@ enum Expr
   EReturn(?e:Expr);
   EArray(e:Expr, index:Expr);
   EArrayDecl(e:Array<Expr>);
+  EComprehension(e:Expr, isMap:Bool);
   ENew(cl:String, params:Array<Expr>);
   EThrow(e:Expr);
-  ETry(e:Expr, v:String, t:Null<CType>, ecatch:Expr);
+  ETry(e:Expr, catches:Array<{name:String, t:Null<CType>, e:Expr}>);
   EObject(fl:Array<{name:String, e:Expr}>);
   ETernary(cond:Expr, e1:Expr, e2:Expr);
-  ESwitch(e:Expr, cases:Array<{values:Array<Expr>, expr:Expr}>, ?defaultExpr:Expr);
+  ESwitch(e:Expr, cases:Array<{values:Array<Expr>, guard:Expr, expr:Expr}>, ?defaultExpr:Expr);
   EDoWhile(cond:Expr, e:Expr);
   EMeta(name:String, args:Array<Expr>, e:Expr);
   ECheckType(e:Expr, t:CType);
@@ -83,6 +84,7 @@ typedef Argument =
   name:String,
   ?t:CType,
   ?opt:Bool,
+  ?rest:Bool,
   ?value:Expr
 };
 
@@ -153,6 +155,7 @@ enum Error
 {
   EInvalidChar(c:Int);
   EUnexpected(s:String);
+  EUnmatchedPattern(c:Bool);
   EUnterminatedString;
   EUnterminatedComment;
   EInvalidPreprocessor(msg:String);
@@ -160,6 +163,7 @@ enum Error
   EInvalidIterator(v:String);
   EInvalidOp(op:String);
   EInvalidAccess(f:String);
+  EPrivateField(f:String);
   EInvalidModule(m:String);
   EBlacklistedModule(m:String);
   EBlacklistedField(f:String);
@@ -180,6 +184,15 @@ enum Error
   EClassInvalidSuper; // Accessing "super" in a parentless class
   EScriptThrow(v:Dynamic); // Script called "throw"
   EScriptCallThrow(v:Dynamic); // Script called a function which threw
+  EInvalidAccessorCombination(accessors:Array<String>);
+  EPrivateConstructor(v:String);
+  EMultipleBoundVariable(v:String);
+  EDuplicateAccessModifier(access:String);
+  EInvalidInterfaceAccessor(access:String);
+  EConflictingAccessModifier(access:String);
+  EInvalidVariableAccessor(access:String);
+  EInvalidStaticLocalInit(name:String, reason:String);
+  EInvalidConstructorCall(clsName:String);
   // Fallback error type.
   ECustom(msg:String);
 }
@@ -236,6 +249,11 @@ typedef ClassDecl =
   var isExtern:Bool;
 
   /**
+    If `true` the class is final and cannot be extended.
+  **/
+  var isFinal:Bool;
+
+  /**
    * The package that the scripted class belongs to
    */
   var pkg:Array<String>;
@@ -259,6 +277,14 @@ typedef ClassDecl =
    * so imports have to be done in two passes.
    */
   var importsToValidate:Map<String, ClassImport>;
+
+  /**
+   * A list of usings that have yet to be validated
+   *
+   * Scripted classes that use other scripted classes might be parsed before the class they use,
+   * so usings have to be done in two passes.
+   */
+  var usingsToValidate:Map<String, ClassImport>;
 }
 
 /**
@@ -299,6 +325,21 @@ typedef ClassImport =
    * Will be `null` if this is not an abstract class.
    */
   var ?abs:PolymodStaticAbstractReference;
+
+  /**
+   * Whether this import is a static field.
+   */
+  var ?field:Bool;
+
+  /**
+   * Whether this import is a wildcard and we need to validate it for later.
+   */
+  var ?wildcard:Bool;
+
+  /*
+  * Whether this import is a default import (used for precedence and overriding rules)
+  */
+  var ?isDefault:Bool;
 }
 
 typedef EnumDecl =
@@ -317,7 +358,8 @@ typedef EnumFieldDecl =
 typedef EnumArgDecl =
 {
   var name:String;
-  var type:Null<CType>;
+  var ?type:CType;
+  var ?opt:Bool;
 }
 
 typedef TypeDecl =
@@ -330,9 +372,30 @@ typedef TypeDecl =
 typedef InterfaceDecl =
 {
   > ModuleType,
+
+  /**
+   * The classes imported by the scripted class
+   * This gets resolved at interpretation time to save performance and improve sandboxing
+   */
+  var imports:Map<String, ClassImport>;
+
+  /**
+   * A list of imports that have yet to be validated
+   *
+   * Scripted classes that import other scripted classes might be parsed before the class they import,
+   * so imports have to be done in two passes.
+   */
+  var importsToValidate:Map<String, ClassImport>;
+
   var extend:Array<CType>;
   var fields:Array<FieldDecl>;
   var isExtern:Bool;
+  var isFinal:Bool;
+
+  /**
+   * The package the interface belongs to
+   */
+  var pkg:Array<String>;
 }
 
 typedef FieldDecl =
@@ -350,6 +413,8 @@ enum FieldAccess
   AInline;
   AOverride;
   AStatic;
+  ADynamic;
+  AFinal;
   AMacro;
 }
 
@@ -364,6 +429,8 @@ typedef FunctionDecl =
   var args:Array<Argument>;
   var expr:Expr;
   var ret:Null<CType>;
+  var isdynamic:Null<Bool>;
+  var isfinal:Null<Bool>;
 }
 
 typedef VarDecl =
@@ -373,4 +440,46 @@ typedef VarDecl =
   var expr:Null<Expr>;
   var type:Null<CType>;
   var isfinal:Null<Bool>;
+}
+
+
+/**
+ * Defines the properties when it comes to access control (@:allow, @:access)
+ * `String` => The class that we're accessing
+ * `Null<Array<String>>` => The fields that are accessibly through this class. If null, all fields are accessible.
+ */
+typedef AccessControl =
+{
+  /**
+   * The regular list of packages able to be accured
+   */
+  var ?access:Map<String, Null<Array<String>>>;
+
+  /**
+   * The full package to an interact to use.
+   */
+  var ?interfacePackage:Array<String>;
+
+  /**
+   * The regular full path of a package to use for access control.
+   */
+  var ?pkg:Array<String>;
+}
+
+/**
+ * Defines the access control properties of a singular class.
+ */
+typedef ClassAccessControl =
+{
+  /**
+   * The baseline access control classes defined from the metadata of the class itself.
+   */
+  var cls:AccessControl;
+
+  /**
+   * The access control metadata from the fields itself.
+   * `String` => The field name
+   * `AccessControl` => The access control data of this field.
+   */
+  var fields:Map<String, AccessControl>;
 }

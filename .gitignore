@@ -1,9 +1,10 @@
 *.hl
 docs/Gemfile.lock
 samples/*/.haxelib/
-samples/*/export/
+tests/.haxelib/
+tests/bin/
+samples/*/[Ee]xport/
 samples/*/bin/
 samples/*/dump/
-samples/nme/Export/
 samples/openfl_hscript/pages/
 .DS_STORE

@@ -3,7 +3,6 @@ package polymod.hscript;
 /**
  * This interface triggers the execution of a macro which redirects all function calls to a scripted class.
  */
-@:autoBuild(polymod.hscript._internal.HScriptedClassMacro.build())
 interface HScriptedClass
 {
   // The following functions ARE REAL, and are generated and applied to any class that implements this interface.
@@ -51,6 +50,12 @@ interface HScriptedClass
   // public static function scriptStaticSet(clsName:String, fieldName:String, value:Dynamic):Dynamic;
   //
   // INSTANCE METHODS
+  //
+  /**
+   * Returns the full Polymod/HScript class name attached to this generated class instance.
+   * Returns `null` if no scripted class is attached.
+   */
+  // public function getScriptClassName():Null<String>;
   //
   /**
    * Call a custom instance function on a scripted class, by the given name, with the given arguments.

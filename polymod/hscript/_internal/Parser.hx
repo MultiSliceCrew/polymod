@@ -25,6 +25,8 @@ package polymod.hscript._internal;
 import polymod.hscript._internal.Expr;
 import polymod.util.DefineUtil;
 
+using Lambda;
+
 enum Token
 {
   TEof;
@@ -69,7 +71,7 @@ class Parser
   public var opRightAssoc:Map<String, Bool>;
 
   /**
-    allows to check for #if / #else in code
+    allows checking for #if / #else in code
   **/
   public static var preprocessorValues(get, default):Map<String, Dynamic>;
 
@@ -103,6 +105,8 @@ class Parser
   var ops:Array<Bool>;
   var idents:Array<Bool>;
   var uid:Int = 0;
+
+  var packageSet:Bool = false;
 
   #if hscriptPos
   var origin:String;
@@ -335,7 +339,7 @@ class Parser
       case EDoWhile(_, e): isBlock(e);
       case EFor(_, _, e), EForGen(_, e): isBlock(e);
       case EReturn(e): e != null && isBlock(e);
-      case ETry(_, _, _, e): isBlock(e);
+      case ETry(_, c): isBlock(c[0].e);
       case EMeta(_, _, e): isBlock(e);
       default: false;
     }
@@ -347,10 +351,45 @@ class Parser
     exprs.push(e);
 
     var tk = token();
-    // this is a hack to support var a,b,c; with a single EVar
-    while (tk == TComma && e != null && expr(e).match(EVar(_)))
+
+    var isFinal = false;
+    var isStatic = false;
+
+    switch (expr(e))
     {
-      e = parseStructure("var"); // next variable
+      case EVar(_, _, _, staticVal):
+        isStatic = staticVal;
+      case EFinal(_, _, _, staticVal):
+        isFinal = true;
+        isStatic = staticVal;
+      default:
+    }
+
+    var isVarDecl = switch (expr(e))
+    {
+      case EVar(_) | EFinal(_): true;
+      default: false;
+    };
+
+    while (tk == TComma && e != null && isVarDecl)
+    {
+      e = parseStructure(isFinal ? "final" : "var");
+      if (isStatic)
+      {
+        e = switch (expr(e))
+        {
+          case EVar(n, t, ex): mk(EVar(n, t, ex, true), pmin(e), pmax(e));
+          case EFinal(n, t, ex): mk(EFinal(n, t, ex, true), pmin(e), pmax(e));
+          default: e;
+        }
+      }
+
+      isVarDecl = switch (expr(e))
+      {
+        case EVar(_) | EFinal(_): true;
+        default: false;
+      };
+
       exprs.push(e);
       tk = token();
     }
@@ -582,6 +621,7 @@ class Parser
           }
         }
         if (opPriority.get(op) < 0) return makeUnop(op, parseExpr());
+        if (op == "...") return makeUnop(op, parseExpr());
         return unexpected(tk);
       case TBkOpen:
         var a = new Array();
@@ -605,14 +645,8 @@ class Parser
         }
         if (a.length == 1 && a[0] != null) switch (expr(a[0]))
         {
-          case EFor(_), EWhile(_), EDoWhile(_):
-            var tmp = "__a_" + (uid++);
-            var e = mk(EBlock([
-              mk(EVar(tmp, null, mk(EArrayDecl([]), p1)), p1),
-              mapCompr(tmp, a[0]),
-              mk(EIdent(tmp), p1),
-            ]), p1);
-            return parseExprNext(e);
+          case EFor(_), EWhile(_), EDoWhile(_), EForGen(_):
+            return parseExprNext(mk(EComprehension(a[0], isMapCompr(a[0])), p1));
           default:
         }
         return parseExprNext(mk(EArrayDecl(a), p1));
@@ -681,29 +715,54 @@ class Parser
     return args;
   }
 
-  function mapCompr(tmp:String, e:Expr)
+  function checkRequireMeta(meta:Metadata, name:String, type:String):Void
   {
-    if (e == null) return null;
-    var edef = switch (expr(e))
+    for (m in meta)
     {
-      case EFor(v, it, e2):
-        EFor(v, it, mapCompr(tmp, e2));
-      case EForGen(it, e2):
-        EForGen(it, mapCompr(tmp, e2));
-      case EWhile(cond, e2):
-        EWhile(cond, mapCompr(tmp, e2));
-      case EDoWhile(cond, e2):
-        EDoWhile(cond, mapCompr(tmp, e2));
-      case EIf(cond, e1, e2) if (e2 == null):
-        EIf(cond, mapCompr(tmp, e1), null);
-      case EBlock([e]):
-        EBlock([mapCompr(tmp, e)]);
-      case EParent(e2):
-        EParent(mapCompr(tmp, e2));
-      default:
-        ECall(mk(EField(mk(EIdent(tmp), pmin(e), pmax(e)), "push"), pmin(e), pmax(e)), [e]);
+      if (m.name == ':require')
+      {
+        var e = m.params[0];
+        var valid:Bool = evalPreproCond(e);
+        if (!valid)
+        {
+          error(ECustom('$type $name requires ${Printer.preprocessErrorToString(e)} to be used.'), currentPos, currentPos);
+        }
+      }
     }
-    return mk(edef, pmin(e), pmax(e));
+  }
+
+  function isMapCompr(e:Expr):Bool
+  {
+    return switch (expr(e))
+    {
+      case EFor(_, _, e2):
+        isMapCompr(e2);
+      case EForGen(_, e2):
+        isMapCompr(e2);
+      case EWhile(_, e2):
+        isMapCompr(e2);
+      case EDoWhile(_, e2):
+        isMapCompr(e2);
+      case EIf(_, e1, e2):
+        var m1:Bool = isMapCompr(e1);
+        var m2:Bool = e2 == null ? m1 : isMapCompr(e2);
+        if (m1 != m2)
+        {
+          error(ECustom('Invalid mixed comprehension (had both "${Printer.toString(e1)}" and "${Printer.toString(e2)}").'), pmin(e), pmax(e));
+          return false;
+        }
+        return m1;
+      case EBlock([e]):
+        isMapCompr(e);
+      case EParent(e2):
+        isMapCompr(e2);
+      case EMeta(_, _, e):
+        isMapCompr(e);
+      case EBinop('=>', _, _):
+        true;
+      default:
+        false;
+    }
   }
 
   function makeUnop(op, e)
@@ -762,50 +821,61 @@ class Parser
           if (semic) push(TSemicolon);
         }
         mk(EIf(cond, e1, e2), p1, (e2 == null) ? tokenMax : pmax(e2));
-      case "var":
+      case "var", "final":
+        var isFinal = (id == "final");
         var ident = getIdent();
-        var tk = token();
-        var t = null;
-        if (tk == TDoubleDot && allowTypes)
+        if (inSwitchCase)
         {
-          t = parseType();
-          tk = token();
+          // Simply return the expression as the switch case handles `:` and expression parsing.
+          mk(isFinal ? EFinal(ident, null, null, null) : EVar(ident, null, null, null), p1, tokenMax);
         }
-        var e = null;
-
-        switch (tk)
+        else
         {
-          case TOp("="): e = parseExpr();
-          case TOp(_): unexpected(tk);
-          case TComma | TSemicolon: push(tk);
-          // Above case should be enough but semicolon is not mandatory after }
-          case _ if (t != null): push(tk);
-          default: unexpected(tk);
-        }
+          var tk = token();
+          var t = null;
+          if (tk == TDoubleDot && allowTypes)
+          {
+            t = parseType();
+            tk = token();
+          }
+          var e = null;
 
-        mk(EVar(ident, t, e), p1, (e == null) ? tokenMax : pmax(e));
-      case "final":
-        var ident = getIdent();
-        var tk = token();
-        var t = null;
-        if (tk == TDoubleDot && allowTypes)
+          switch (tk)
+          {
+            case TOp("="):
+              e = parseExpr();
+            case TOp(_):
+              unexpected(tk);
+            case TComma | TSemicolon:
+              push(tk);
+            // Above case should be enough but semicolon is not mandatory after }
+            case _ if (t != null):
+              push(tk);
+            default:
+              unexpected(tk);
+          }
+
+          if (isFinal) mk(EFinal(ident, t, e, false), p1, (e == null) ? tokenMax : pmax(e));
+          else
+            mk(EVar(ident, t, e, false), p1, (e == null) ? tokenMax : pmax(e));
+        }
+      case "static":
+        if (inSwitchCase)
         {
-          t = parseType();
-          tk = token();
+          unexpected(TId("static"));
         }
-        var e = null;
-
-        switch (tk)
+        else
         {
-          case TOp("="): e = parseExpr();
-          case TOp(_): unexpected(tk);
-          case TComma | TSemicolon: push(tk);
-          // Above case should be enough but semicolon is not mandatory after }
-          case _ if (t != null): push(tk);
-          default: unexpected(tk);
+          switch (expr(parseStructure(getIdent())))
+          {
+            case EVar(id, t, e, _):
+              mk(EVar(id, t, e, true), p1, (e == null) ? tokenMax : pmax(e));
+            case EFinal(id, t, e, _):
+              mk(EFinal(id, t, e, true), p1, (e == null) ? tokenMax : pmax(e));
+            default:
+              unexpected(TId("static"));
+          }
         }
-
-        mk(EFinal(ident, t, e), p1, (e == null) ? tokenMax : pmax(e));
       case "while":
         var econd = parseExpr();
         var e = parseExpr();
@@ -868,6 +938,30 @@ class Parser
           {
             case TDot:
               a.push(getIdent());
+            case TOp("<"):
+              if (allowTypes)
+              {
+                var params = [];
+                while (true)
+                {
+                  params.push(parseType());
+                  var t = token();
+                  switch (t)
+                  {
+                    case TComma:
+                      continue;
+                    case TOp(op) if (op == ">" || op.charCodeAt(0) == ">".code):
+                      break;
+                    default:
+                      unexpected(t);
+                      break;
+                  }
+                }
+              }
+              else
+              {
+                unexpected(tk);
+              }
             case TPOpen:
               break;
             default:
@@ -881,21 +975,37 @@ class Parser
         var e = parseExpr();
         mk(EThrow(e), p1, pmax(e));
       case "try":
+        var catches = [];
+        var pmaxCatch:Int = 0;
+        function parseCatchExpr()
+        {
+          ensure(TPOpen);
+          var vname = getIdent();
+          ensure(TDoubleDot);
+          var t = null;
+          t = parseType() ?? null;
+          ensure(TPClose);
+
+          var ec = parseExpr();
+          catches.push({name: vname, t: t, e: ec});
+          pmaxCatch = pmax(ec);
+        }
         var e = parseExpr();
+
+        // Mandatory catch function.
         ensureToken(TId("catch"));
-        ensure(TPOpen);
-        var vname = getIdent();
-        ensure(TDoubleDot);
-        var t = null;
-        if (allowTypes) t = parseType();
-        else
-          ensureToken(TId("Dynamic"));
-        ensure(TPClose);
-        var ec = parseExpr();
-        mk(ETry(e, vname, t, ec), p1, pmax(ec));
+        parseCatchExpr();
+
+        // Any optional catch expressions.
+        while (maybe(TId("catch")))
+          parseCatchExpr();
+
+        mk(ETry(e, catches), p1, pmaxCatch);
       case "switch":
         var e = parseExpr();
         var def = null, cases = [];
+        var casesToValidate = [];
+        var wildcard:Bool = false;
         ensure(TBrOpen);
         while (true)
         {
@@ -904,12 +1014,56 @@ class Parser
           {
             case TId("case"):
               inSwitchCase = true;
-              var c = {values: [], expr: null};
+              var c = {values: [], guard: null, expr: null};
               cases.push(c);
               while (true)
               {
                 var e = parseExpr();
                 c.values.push(e);
+
+                // Check for case pattern matching.
+                switch (expr(e))
+                {
+                  case EBinop(op, e1, e2):
+                    if (op == '=>')
+                    {
+                      // Pattern matching operator, 2nd expression is the case match.
+                      switch (expr(e2))
+                      {
+                        case EIdent(v):
+                          if (['true', 'false'].contains(v))
+                          {
+                            var match = v == 'true' ? true : false;
+                            casesToValidate.push({expr: expr(e1), caseMatch: match, min: pmin(e1), max: pmax(e2)});
+                          }
+                          else
+                          {
+                            // Otherwise, we're dealing with a wildcard.
+                            wildcard = true;
+                          }
+                        default:
+                      }
+                    }
+                    else
+                    {
+                      // The user didn't specify the case matching, so it's automatically true.
+                      casesToValidate.push({expr: expr(e), caseMatch: true, min: pmin(e), max: pmax(e)});
+                    }
+                  case EParent(e2):
+                    switch (expr(e2))
+                    {
+                      case EBinop(_, _, _):
+                        // The user didn't specify the case matching, so it's automatically true.
+                        casesToValidate.push({expr: expr(e2), caseMatch: true, min: pmin(e), max: pmax(e)});
+                      case EIdent('_'):
+                        wildcard = true;
+                      default:
+                    }
+                  case EIdent(_), EVar(_), EFinal(_):
+                    wildcard = true;
+                  default:
+                }
+
                 tk = token();
                 switch (tk)
                 {
@@ -917,6 +1071,12 @@ class Parser
                     // next expr
                   case TDoubleDot:
                     inSwitchCase = false;
+                    break;
+                  case TId("if"):
+                    ensure(TPOpen);
+                    c.guard = parseExpr();
+                    ensure(TPClose);
+                    ensure(TDoubleDot);
                     break;
                   default:
                     unexpected(tk);
@@ -965,6 +1125,29 @@ class Parser
             default:
               unexpected(tk);
               break;
+          }
+        }
+        if (def == null && !wildcard)
+        {
+          for (c in casesToValidate)
+          {
+            var hasMatch:Bool = casesToValidate.findIndex((v) ->
+            {
+              var isSameExpr:Bool = Tools.switchExprEquals(c.expr, v.expr);
+              if (isSameExpr)
+              {
+                if (c.caseMatch)
+                  return v.caseMatch == false;
+                else
+                  return v.caseMatch == true;
+              }
+              return false;
+            }) != -1;
+
+            if (!hasMatch)
+            {
+              error(EUnmatchedPattern(!c.caseMatch), c.min, c.max);
+            }
           }
         }
         mk(ESwitch(e, cases, def), p1, tokenMax);
@@ -1044,7 +1227,7 @@ class Parser
         return parseExprNext(mk(EField(e1, field), pmin(e1)));
       case TQuestionDot:
         var field:String = getIdent();
-        var tmp:String = "__a_" + (uid++);
+        var tmp:String = "__sn_" + (uid++);
         var t:Token = token();
         var ternaryRhs:ExprDef = switch (t)
         {
@@ -1092,11 +1275,14 @@ class Parser
       var done = false;
       while (!done)
       {
-        var name = null, opt = false;
+        var name = null, opt = false, rest = false;
         switch (tk)
         {
           case TQuestion:
             opt = true;
+            tk = token();
+          case TOp("..."):
+            rest = true;
             tk = token();
           default:
         }
@@ -1111,6 +1297,7 @@ class Parser
         var arg:Argument = {name: name};
         args.push(arg);
         if (opt) arg.opt = true;
+        if (rest) arg.rest = true;
         if (allowTypes)
         {
           if (maybe(TDoubleDot)) arg.t = parseType();
@@ -1446,25 +1633,65 @@ class Parser
   {
     var meta = parseMetadata();
     var ident = getIdent();
-    var isPrivate = false, isExtern = false;
+    var isPrivate = false, isExtern = false, isFinal = false;
+
     while (true)
     {
       switch (ident)
       {
         case "private":
+          if (isPrivate)
+          {
+            error(EDuplicateAccessModifier("private"), currentPos, currentPos);
+          }
           isPrivate = true;
         case "extern":
+          if (isExtern)
+          {
+            error(EDuplicateAccessModifier("extern"), currentPos, currentPos);
+          }
           isExtern = true;
+        case "final":
+          if (isFinal)
+          {
+            error(EDuplicateAccessModifier("final"), currentPos, currentPos);
+          }
+          isFinal = true;
         default:
           break;
       }
       ident = getIdent();
     }
+
+    for (m in meta)
+    {
+      if (m.name == ':final')
+      {
+        isFinal = true;
+        break;
+      }
+    }
+
     switch (ident)
     {
       case "package":
-        var path = parsePath();
-        ensure(TSemicolon);
+        #if POLYMOD_STRICT_SYNTAX
+        if (!packageSet)
+          packageSet = true;
+        else
+          error(ECustom("Unknown identifier: package"), currentPos, currentPos); // Throw an error if there was a package already set.
+        #end
+
+        var path:Array<String> = [];
+        try
+        {
+          path = parsePath();
+          ensure(TSemicolon);
+        }
+        catch (e)
+        {
+          path = [];
+        }
         return DPackage(path);
       case "import":
         var path = [getIdent()];
@@ -1489,7 +1716,7 @@ class Parser
           }
         }
         var name = null;
-        if (maybe(TId("as")) && !star)
+        if ((maybe(TId("as")) || maybe(TId("in"))) && !star)
         {
           var t = token();
           switch (t)
@@ -1535,6 +1762,8 @@ class Parser
           switch (t)
           {
             case TId("extends"):
+              if (extend != null)
+                error(ECustom("Cannot extend several classes"), currentPos, currentPos);
               extend = parseType();
             case TId("implements"):
               implement.push(parseType());
@@ -1544,10 +1773,21 @@ class Parser
           }
         }
 
+        // Ensure this class is allowed to be used.
+        checkRequireMeta(meta, name, 'Class');
+
         var fields = [];
         ensure(TBrOpen);
         while (!maybe(TBrClose))
-          fields.push(parseField());
+        {
+         var field = parseField();
+         for (fld in fields)
+         {
+           if (fld.name == field.name)
+             error(ECustom('Duplicate field name "${field.name}" in class "${name}"'), currentPos, currentPos);
+         }
+         fields.push(field);
+        }
 
         return DClass(
           {
@@ -1559,11 +1799,13 @@ class Parser
             fields: fields,
             isPrivate: isPrivate,
             isExtern: isExtern,
+            isFinal: isFinal,
 
             pkg: [],
             imports: [],
             importsToValidate: [],
             usings: [],
+            usingsToValidate: [],
             staticFields: [],
           });
       case "typedef":
@@ -1600,7 +1842,13 @@ class Parser
         ensure(TBrOpen);
         while (!maybe(TBrClose))
         {
-          fields.push(parseEnumField());
+          var field = parseEnumField();
+          for (fld in fields)
+          {
+            if (fld.name == field.name)
+              error(ECustom('Duplicate field declaration: ${field.name}'), currentPos, currentPos);
+          }
+          fields.push(field);
           ensure(TSemicolon);
         }
 
@@ -1633,10 +1881,23 @@ class Parser
         var fields = [];
         ensure(TBrOpen);
         while (!maybe(TBrClose))
-          fields.push(parseInterfaceField());
+        {
+          var newField:FieldDecl = parseInterfaceField();
+
+          for (field in fields)
+          {
+            if (field.name == newField.name)
+            {
+              error(ECustom('Duplicate field declaration: ${newField.name}'), currentPos, currentPos);
+            }
+          }
+          fields.push(newField);
+        }
 
         return DInterface(
           {
+            imports: [],
+            importsToValidate: [],
             name: name,
             meta: meta,
             params: params,
@@ -1644,11 +1905,36 @@ class Parser
             extend: extend,
             fields: fields,
             isExtern: isExtern,
+            isFinal: isFinal,
+            pkg: [],
           });
       default:
         unexpected(TId(ident));
     }
     return null;
+  }
+
+  function stringToModifier(id:String):FieldAccess
+  {
+    return switch (id)
+    {
+      case "public":
+        APublic;
+      case "private":
+        APrivate;
+      case "override":
+        AOverride;
+      case "inline":
+        AInline;
+      case "static":
+        AStatic;
+      case "dynamic":
+        ADynamic;
+      case "macro":
+        AMacro;
+      default:
+        null;
+    }
   }
 
   function parseField():Null<FieldDecl>
@@ -1658,77 +1944,159 @@ class Parser
     while (true)
     {
       var id = getIdent();
-      switch (id)
+      var mod = stringToModifier(id);
+      if (mod != null)
       {
-        case "override":
-          access.push(AOverride);
-        case "public":
-          access.push(APublic);
-        case "private":
-          access.push(APrivate);
-        case "inline":
-          access.push(AInline);
-        case "static":
-          access.push(AStatic);
-        case "macro":
-          access.push(AMacro);
-        case "function":
-          var name = getIdent();
-          var inf = parseFunctionDecl();
-          maybe(TSemicolon);
-          return {
-            name: name,
-            meta: meta,
-            access: access,
-            kind: KFunction(
-              {
-                args: inf.args,
-                expr: inf.body,
-                ret: inf.ret,
-              }),
-          };
-        case "var", "final":
-          var name = getIdent();
-          var get = null, set = null;
-          if (maybe(TPOpen))
-          {
-            get = getIdent();
-            ensure(TComma);
-            set = getIdent();
-            ensure(TPClose);
-          }
-          var type = maybe(TDoubleDot) ? parseType() : null;
-          var expr = maybe(TOp("=")) ? parseExpr() : null;
+        if (mod == APublic && access.contains(APrivate))
+        {
+          error(EConflictingAccessModifier("public"), currentPos, currentPos);
+        }
+        else if (mod == APrivate && access.contains(APublic))
+        {
+          error(EConflictingAccessModifier("private"), currentPos, currentPos);
+        }
+        else if (access.contains(mod))
+        {
+          error(EDuplicateAccessModifier(id), currentPos, currentPos);
+        }
+        else
+        {
+          access.push(mod);
+        }
+      }
+      else
+      {
+        switch (id)
+        {
+          case "function":
+            if (access.contains(AOverride) && access.contains(AStatic))
+            {
+              error(EInvalidAccessorCombination(['override', 'static']), currentPos, currentPos);
+            }
+            else if (access.contains(AFinal) && access.contains(AStatic))
+            {
+              error(EInvalidAccessorCombination(['final', 'static']), currentPos, currentPos);
+            }
 
-          if (expr != null)
-          {
-            if (isBlock(expr)) maybe(TSemicolon);
+            // Default private if there is none specified.
+            if (!access.contains(APrivate) && !access.contains(APublic))
+              access.push(APrivate);
+
+            var name = getIdent();
+            var inf = parseFunctionDecl();
+            maybe(TSemicolon);
+
+            checkRequireMeta(meta, name, 'Function');
+
+            return {
+              name: name,
+              meta: meta,
+              access: access,
+              kind: KFunction(
+                {
+                  args: inf.args,
+                  expr: inf.body,
+                  ret: inf.ret,
+                  isdynamic: access.contains(ADynamic),
+                  isfinal: access.contains(AFinal),
+                }),
+            };
+          case "var", "final":
+            var tk = token();
+
+            var name = switch(tk)
+            {
+              case TId(id): id;
+              default: unexpected(tk);
+            };
+
+            if (id == "final")
+            {
+              if (access.contains(AFinal))
+              {
+                unexpected(TId("final"));
+              }
+              
+              if (stringToModifier(name) != null || name == "function")
+              {
+                access.push(AFinal);
+                push(tk);
+                continue;
+              }
+              else if (name == "var")
+              {
+                error(ECustom('"final var" is not supported, use "final" instead'), currentPos, currentPos);
+              }
+            }
+
+            var get = null, set = null;
+            if (maybe(TPOpen))
+            {
+              if (id == "final")
+              {
+                unexpected(TPOpen);
+              }
+
+              get = getIdent();
+              ensure(TComma);
+              set = getIdent();
+              ensure(TPClose);
+            }
+            var type = maybe(TDoubleDot) ? parseType() : null;
+            var expr = maybe(TOp("=")) ? parseExpr() : null;
+
+            if (expr != null)
+            {
+              if (isBlock(expr)) maybe(TSemicolon);
+              else
+                ensure(TSemicolon);
+            }
+            else if (type != null && type.match(CTAnon(_)))
+            {
+              maybe(TSemicolon);
+            }
             else
               ensure(TSemicolon);
-          }
-          else if (type != null && type.match(CTAnon(_)))
-          {
-            maybe(TSemicolon);
-          }
-          else
-            ensure(TSemicolon);
 
-          return {
-            name: name,
-            meta: meta,
-            access: access,
-            kind: KVar(
-              {
-                get: get,
-                set: set,
-                type: type,
-                expr: expr,
-                isfinal: (id == "final")
-              }),
-          };
-        default:
-          unexpected(TId(id));
-          break;
+            #if POLYMOD_STRICT_SYNTAX
+            if (access.contains(AInline) && !access.contains(AStatic))
+            {
+              error(ECustom('Invalid modifier: inline on non-static variable'), currentPos, currentPos);
+            }
+            #end
+
+            if (access.contains(AOverride))
+              error(EInvalidVariableAccessor("override"), currentPos, currentPos);
+
+            if (access.contains(AMacro))
+              error(EInvalidVariableAccessor("macro"), currentPos, currentPos);
+
+            if (access.contains(ADynamic))
+              error(EInvalidVariableAccessor("dynamic"), currentPos, currentPos);
+
+            // Default private if there is none specified.
+            if (!access.contains(APrivate) && !access.contains(APublic))
+              access.push(APrivate);
+
+            checkRequireMeta(meta, name, 'Field');
+
+            return {
+              name: name,
+              meta: meta,
+              access: access,
+              kind: KVar(
+                {
+                  get: get,
+                  set: set,
+                  type: type,
+                  expr: expr,
+                  isfinal: (id == "final")
+                }),
+            };
+          default:
+            unexpected(TId(id));
+            break;
+        }
       }
     }
     return null;
@@ -1741,73 +2109,145 @@ class Parser
     while (true)
     {
       var id = getIdent();
-      switch (id)
+      var mod = stringToModifier(id);
+
+      if (mod != null)
       {
-        case "public":
-          access.push(APublic);
-        case "private":
-          access.push(APrivate);
-        case "static":
-          access.push(AStatic);
-        case "function":
-          var name = getIdent();
-          ensure(TPOpen);
-          var args = parseFunctionArgs();
-          var ret = null;
-          if (allowTypes)
-          {
-            var tk = token();
-            if (tk != TDoubleDot) push(tk);
-            else
-              ret = parseType();
-          }
-          ensure(TSemicolon);
-          return {
-            name: name,
-            meta: meta,
-            access: access,
-            kind: KFunction(
-              {
+        // Check for invalid interface modifiers
+        if (mod == AOverride || mod == AInline || mod == AMacro || mod == AStatic)
+        {
+          error(EInvalidInterfaceAccessor(id), currentPos, currentPos);
+        }
+
+        if (mod == APublic && access.contains(APrivate))
+        {
+          error(EConflictingAccessModifier("public"), currentPos, currentPos);
+        }
+        else if (mod == APrivate && access.contains(APublic))
+        {
+          error(EConflictingAccessModifier("private"), currentPos, currentPos);
+        }
+        else if (access.contains(mod))
+        {
+          error(EDuplicateAccessModifier(id), currentPos, currentPos);
+        }
+        else
+        {
+          access.push(mod);
+        }
+      }
+      else
+      {
+        switch (id)
+        {
+          case "function":
+            // Interface fields default to public.
+            if (!access.contains(APrivate) && !access.contains(APublic)) access.push(APublic);
+
+            var name = getIdent();
+            ensure(TPOpen);
+            var args = parseFunctionArgs();
+            var ret = null;
+            if (allowTypes)
+            {
+              var tk = token();
+              if (tk != TDoubleDot) push(tk);
+              else
+                ret = parseType();
+            }
+            ensure(TSemicolon);
+
+            checkRequireMeta(meta, name, 'Interface function');
+
+            return {
+              name: name,
+              meta: meta,
+              access: access,
+              kind: KFunction({
                 args: args,
                 expr: null,
                 ret: ret,
+                isdynamic: access.contains(ADynamic),
+                isfinal: access.contains(AFinal),
               }),
-          };
-        case "var", "final":
-          var name = getIdent();
-          var get = null, set = null;
-          if (maybe(TPOpen))
-          {
-            get = getIdent();
-            ensure(TComma);
-            set = getIdent();
-            ensure(TPClose);
-          }
-          var type = maybe(TDoubleDot) ? parseType() : null;
+            };
 
-          if (type != null && type.match(CTAnon(_)))
-          {
-            maybe(TSemicolon);
-          }
-          else
-            ensure(TSemicolon);
+          case "var", "final":
+            var tk = token();
+            var name = switch (tk)
+            {
+              case TId(n): n;
+              default: unexpected(tk);
+            };
 
-          return {
-            name: name,
-            meta: meta,
-            access: access,
-            kind: KVar(
+            if (id == "final")
+            {
+              if (access.contains(AFinal))
               {
+                unexpected(TId("final"));
+              }
+
+              if (stringToModifier(name) != null || name == "function")
+              {
+                access.push(AFinal);
+                push(tk);
+                continue;
+              }
+              else if (name == "var")
+              {
+                error(ECustom('"final var" is not supported, use "final" instead'), currentPos, currentPos);
+              }
+            }
+
+            var get = null, set = null;
+            if (maybe(TPOpen))
+            {
+              if (id == "final")
+              {
+                unexpected(TPOpen);
+              }
+
+              get = getIdent();
+              ensure(TComma);
+              set = getIdent();
+              ensure(TPClose);
+            }
+            var type = maybe(TDoubleDot) ? parseType() : null;
+
+            if (type != null && type.match(CTAnon(_)))
+            {
+              maybe(TSemicolon);
+            }
+            else
+              ensure(TSemicolon);
+
+            if (access.contains(ADynamic))
+            {
+              error(EInvalidVariableAccessor("dynamic"), currentPos, currentPos);
+            }
+
+            // Interface fields default to public.
+            if (!access.contains(APrivate) && !access.contains(APublic)) access.push(APublic);
+
+            checkRequireMeta(meta, name, 'Field');
+
+            return {
+              name: name,
+              meta: meta,
+              access: access,
+              kind: KVar({
                 get: get,
                 set: set,
                 type: type,
                 expr: null,
                 isfinal: (id == "final")
               }),
-          };
-        default:
-          unexpected(TId(id));
-          break;
+            };
+
+          default:
+            unexpected(TId(id));
+            break;
+        }
       }
     }
     return null;
@@ -1835,12 +2275,22 @@ class Parser
 
   function parseEnumArg():EnumArgDecl
   {
+    var opt = maybe(TQuestion);
     var name = getIdent();
-    var type = maybe(TDoubleDot) ? parseType() : null;
+    var type = null;
+    var hasType = opt;
+    if (opt)
+      ensure(TDoubleDot);
+    else
+      hasType = maybe(TDoubleDot);
+
+    if (hasType)
+      type = parseType();
 
     return {
       name: name,
-      type: type
+      type: type,
+      opt: opt
     };
   }
 
@@ -2048,7 +2498,7 @@ class Parser
               // Unlike readString, we don't care if we find a nested interpolated string
               // we just assume parseString will recursively take care of it instead.
               var e:Expr = parseString(b.toString() #if hscriptPos, origin, p1 + i - b.length #end);
-              if (expr(e).match(EBinop(_, _, _)))
+              if (!(expr(e).match(EIdent(_)) || expr(e).match(EParent(_))))
               {
                 e = mk(EParent(e), pmin(e), pmax(e));
               }
@@ -2252,6 +2702,12 @@ class Parser
                       return TConst(CInt(n));
                   }
                 }
+              case '_'.code:
+                char = readChar();
+                if (char < '0'.code || char > '9'.code)
+                  unexpected(TId('_')); // Throw an error if the seperator doesn't separate another number.
+                else
+                  readPos--; // Move the position back as the while loop will make the char be re-read again.
               default:
                 this.char = char;
                 var i = Std.int(n);
@@ -2432,7 +2888,19 @@ class Parser
     return result;
   }
 
-  function evalPreproCond(e:Expr)
+  public inline function evalPreproValue(e:Expr)
+  {
+    return switch (expr(e))
+    {
+      case EIdent(id): id;
+      case EConst(CString(str, _)): str;
+      case EConst(CInt(num)): Std.string(num);
+      case EConst(CFloat(num)): Std.string(num);
+      default: null;
+    }
+  }
+
+  public function evalPreproCond(e:Expr)
   {
     switch (expr(e))
     {
@@ -2443,18 +2911,6 @@ class Parser
       case EParent(e):
         return evalPreproCond(e);
       case EBinop(op, e1, e2):
-        inline function evalPreproValue(e:Expr)
-        {
-          return switch (expr(e))
-          {
-            case EIdent(id): id;
-            case EConst(CString(str, _)): str;
-            case EConst(CInt(num)): Std.string(num);
-            case EConst(CFloat(num)): Std.string(num);
-            default: null;
-          }
-        }
-
         var value1 = evalPreproValue(e1);
         var value2 = evalPreproValue(e2);
 
@@ -2497,7 +2953,7 @@ class Parser
         {
           preprocStack[preprocStack.length - 1].r = false;
           skipTokens();
-          return token();
+          return id == 'else' ? token() : preprocess('if');
         }
         else if (id == "else")
         {
@@ -2625,5 +3081,10 @@ class Parser
   {
     if (preprocessorValues == null) preprocessorValues = DefineUtil.getDefines();
     return preprocessorValues;
+  }
+
+  public static function resetPreprocessorValues():Void
+  {
+    preprocessorValues = null;
   }
 }

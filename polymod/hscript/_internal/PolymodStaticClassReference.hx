@@ -1,7 +1,9 @@
 package polymod.hscript._internal;
 
 import polymod.hscript._internal.Expr;
+import polymod.util.Util;
 
+using Lambda;
 using StringTools;
 
 /**
@@ -11,9 +13,20 @@ using StringTools;
  */
 class PolymodStaticClassReference
 {
-  public var cls:ClassDecl;
+  public var cls:Null<ClassDecl>;
 
-  public function new(cls:ClassDecl)
+  public var canInstantiate(get, never):Bool;
+
+  public function get_canInstantiate():Bool
+  {
+    if (cls == null) return true;
+
+    var ctorField = cls.fields.find((f) -> f.name == 'new');
+    if (ctorField == null || ctorField.access == null) return true;
+    return !ctorField.access.contains(APrivate);
+  }
+
+  public function new(?cls:ClassDecl)
   {
     this.cls = cls;
   }
@@ -25,8 +38,14 @@ class PolymodStaticClassReference
    */
   public static function tryBuild(clsName:String):Null<PolymodStaticClassReference>
   {
+    #if POLYMOD_CPPIA
+    // cppia are first always before hscript
+    var cppia = PolymodCppiaClassReference.tryBuildCppia(clsName);
+    if (cppia != null) return cppia;
+    #end
+
     @:privateAccess {
-      if (Interp._scriptClassDescriptors.exists(clsName))
+      if (Interp._scriptClassDescriptors.exists(clsName) && !PolymodScriptClass.blacklistedScriptClasses.contains(clsName))
       {
         return new PolymodStaticClassReference(Interp._scriptClassDescriptors.get(clsName));
       }
@@ -40,9 +59,10 @@ class PolymodStaticClassReference
   /**
    * Return an instance of this scripted class.
    * @param args The arguments to pass to the constructor
+   * @param constructor Whether to immediately call the constructor after being instantiated.
    * @return The resulting instance
    */
-  public function instantiate(?args:Array<Dynamic>):Null<Dynamic>
+  public function instantiate(?args:Array<Dynamic>, constructor:Bool = true):Null<Dynamic>
   {
     var asc:PolymodAbstractScriptClass = buildASC(args);
 
@@ -53,21 +73,38 @@ class PolymodStaticClassReference
     }
 
     var scriptedObj:Null<Dynamic> = asc.superClass;
-    while (Std.isOfType(scriptedObj, PolymodScriptClass))
+    if (constructor)
     {
-      scriptedObj.topASC = asc;
-      scriptedObj = scriptedObj.superClass;
-    }
+      // Any native superclasses should be instantiated by this time so we check for them.
+      asc.callConstructor(args);
 
-    if (scriptedObj == null)
+      scriptedObj = asc.superClass;
+      while (Std.isOfType(scriptedObj, PolymodScriptClass))
+      {
+        scriptedObj = scriptedObj.superClass;
+      }
+
+      if (scriptedObj == null)
+      {
+        // We've hit a class that does not extend anything
+        // The ASC will act like a scripted class for us instead.
+        return asc;
+      }
+      else
+      {
+        return scriptedObj;
+      }
+    }
+    else
     {
-      // We've hit a class that does not extend anything
-      // The ASC will act like a scripted class for us instead.
+      if (scriptedObj != null && !Std.isOfType(scriptedObj, PolymodScriptClass))
+      {
+        return scriptedObj;
+      }
+
+      // Since this is being called to initialize a superclass, we can just return the asc.
       return asc;
     }
-
-    Reflect.setField(scriptedObj, '_asc', asc);
-    return scriptedObj;
   }
 
   /**
@@ -96,9 +133,9 @@ class PolymodStaticClassReference
    * @param fieldName The name of the field to retrieve
    * @return The value of the field
    */
-  public function getField(fieldName:String):Dynamic
+  public function getField(fieldName:String, bypassAccessor:Bool = false):Dynamic
   {
-    return PolymodScriptClass.getScriptClassStaticField(getFullyQualifiedName(), fieldName);
+    return PolymodScriptClass.getScriptClassStaticField(getFullyQualifiedName(), fieldName, bypassAccessor);
   }
 
   /**
@@ -107,9 +144,9 @@ class PolymodStaticClassReference
    * @param fieldValue The value to assign to the field
    * @return The value of the field
    */
-  public function setField(fieldName:String, fieldValue:Dynamic):Dynamic
+  public function setField(fieldName:String, fieldValue:Dynamic, bypassAccessor:Bool = false):Dynamic
   {
-    return PolymodScriptClass.setScriptClassStaticField(getFullyQualifiedName(), fieldName, fieldValue);
+    return PolymodScriptClass.setScriptClassStaticField(getFullyQualifiedName(), fieldName, fieldValue, bypassAccessor);
   }
 
   /**
@@ -118,11 +155,7 @@ class PolymodStaticClassReference
    */
   public function getFullyQualifiedName():String
   {
-    if (this.cls.pkg != null && this.cls.pkg.length > 0)
-    {
-      return this.cls.pkg.join(".") + "." + this.cls.name;
-    }
-    return this.cls.name;
+    return Util.getFullClassName(cls);
   }
 
   public function toString():String

@@ -1,6 +1,9 @@
 package polymod.hscript._internal;
 
+import thx.semver.Version;
 import haxe.ds.ObjectMap;
+import polymod.Polymod.BackwardsCompatibilityInfo;
+import polymod.hscript._internal.Expr.EnumDecl;
 import polymod.hscript._internal.Expr.ClassDecl;
 import polymod.hscript._internal.Expr.ClassImport;
 import polymod.hscript._internal.Expr.FieldDecl;
@@ -8,7 +11,9 @@ import polymod.hscript._internal.Expr.FunctionDecl;
 import polymod.hscript._internal.Expr.VarDecl;
 import polymod.hscript._internal.Printer;
 import polymod.util.Util;
+import polymod.util.ThreadSafety.SafeMap;
 
+using Lambda;
 using StringTools;
 
 /**
@@ -23,7 +28,13 @@ class PolymodScriptClass
   /*
    * STATIC VARIABLES
    */
+
   private static final scriptInterp:Interp = new Interp(null, null);
+
+  /**
+   * Whether scripts have been fully initalized and are ready to be used.
+   */
+  public static var scriptsInitialized:Bool = false;
 
   /**
    * Provide a class name along with a corresponding class to override imports.
@@ -31,10 +42,28 @@ class PolymodScriptClass
    */
   public static final importOverrides:Map<String, Class<Dynamic>> = new Map<String, Class<Dynamic>>();
 
+  #if POLYMOD_WHITE_LIST
+  /**
+   * only explicitly whitelisted import paths are allowed.
+   * Array containing whitelisted import paths.
+   */
+  public static final importWhitelist:Array<String> = [];
+  #end
+
   /**
    * Provide a class name along with a corresponding class to import it in every scripted class.
    */
   public static final defaultImports:Map<String, Class<Dynamic>> = new Map<String, Class<Dynamic>>();
+
+  /**
+   * Provide a class name along with a corresponding class to use as a static extension in every scripted class.
+   */
+  public static final defaultUsings:Map<String, Class<Dynamic>> = new Map<String, Class<Dynamic>>();
+
+  /**
+   * Provides a list of full class paths that have since been changed from the given version number key.
+   */
+  public static final backwardsCompatibilityImports:Map<String, {cls:Class<Dynamic>, info:BackwardsCompatibilityInfo}> = new Map<String, {cls:Class<Dynamic>, info:BackwardsCompatibilityInfo}>();
 
   /**
    * Provide a class with an array of its static fields to blacklist them.
@@ -50,6 +79,189 @@ class PolymodScriptClass
   public static final blacklistedInstanceFields:Map<String, Array<String>> = new Map<String, Array<String>>();
 
   /*
+   * List of blacklisted full package script classes that aren't able to be imported.
+   * Cleared everytime scripts are reset.
+   */
+  public static var blacklistedScriptClasses:Array<String> = [];
+
+  /**
+   * Provide a scripted class with an array of its static fields to blacklist them.
+   * Blacklisted fields cannot be gotten or set.
+   */
+  public static final blacklistedScriptClassStaticFields:Map<String, Array<String>> = new Map<String, Array<String>>();
+
+  /**
+   * Provide a scripted class with an array of its static fields to blacklist them.
+   * Blacklisted fields cannot be gotten or set.
+   */
+  public static final blacklistedScriptClassInstanceFields:Map<String, Array<String>> = new Map<String, Array<String>>();
+
+  /**
+   * Field names that may not be reached even through a receiver whose type is not known.
+   */
+  public static final blacklistedDynamicFieldNames:Map<String, Bool> = new Map<String, Bool>();
+
+  /**
+   * Bumped whenever a blacklist changes, so anything caching a lookup can tell it went stale.
+   */
+  public static var blacklistGeneration(default, null):Int = 0;
+
+  /**
+   * `blacklistedStaticFields` re-keyed by class name, since a compiled script only knows names.
+   */
+  static var staticFieldsByNameCache:Null<Map<String, Array<String>>> = null;
+
+  /**
+   * Class name to every blacklisted instance field it has, inherited ones included.
+   */
+  static var resolvedInstanceFields:SafeMap<Array<String>> = new SafeMap<Array<String>>();
+
+  /**
+   * Throw away everything derived from the blacklists. Call after changing one.
+   */
+  public static function bumpBlacklistGeneration():Void
+  {
+    blacklistGeneration++;
+    staticFieldsByNameCache = null;
+    resolvedInstanceFields.clear();
+  }
+
+  /**
+   * The blacklisted static fields, keyed by class name instead of by class.
+   */
+  public static function staticFieldsByName():Map<String, Array<String>>
+  {
+    if (staticFieldsByNameCache != null) return staticFieldsByNameCache;
+
+    var result:Map<String, Array<String>> = new Map<String, Array<String>>();
+
+    for (cls in blacklistedStaticFields.keys())
+    {
+      var name:Null<String> = null;
+      try
+      {
+        name = Type.getClassName(cls);
+      }
+      catch (_:Dynamic) {}
+
+      if (name == null) continue;
+      result.set(name, blacklistedStaticFields.get(cls));
+    }
+
+    staticFieldsByNameCache = result;
+    return result;
+  }
+
+  /**
+   * Every name an instance of this class could be blacklisted under, itself first.
+   */
+  static function ancestorsOf(clsName:String):Array<String>
+  {
+    var result:Array<String> = [clsName];
+
+    var cls:Null<Class<Dynamic>> = null;
+    try
+    {
+      cls = Type.resolveClass(clsName);
+    }
+    catch (_:Dynamic) {}
+
+    // A hand written script could name a class that is its own super, so do not trust the chain.
+    var depth:Int = 0;
+    while (cls != null && depth++ < 64)
+    {
+      try
+      {
+        cls = Type.getSuperClass(cls);
+      }
+      catch (_:Dynamic)
+      {
+        break;
+      }
+
+      if (cls == null) break;
+
+      var name:Null<String> = Type.getClassName(cls);
+      if (name == null || result.contains(name)) break;
+
+      result.push(name);
+    }
+
+    return result;
+  }
+
+  /**
+   * Every blacklisted instance field reachable on this class.
+   */
+  public static function blacklistedInstanceFieldsOf(clsName:String):Array<String>
+  {
+    var cached:Null<Array<String>> = resolvedInstanceFields.get(clsName);
+    if (cached != null) return cached;
+
+    var result:Array<String> = [];
+
+    for (name in ancestorsOf(clsName))
+    {
+      var fields:Null<Array<String>> = blacklistedInstanceFields.get(name);
+      if (fields == null) continue;
+
+      for (field in fields)
+        if (!result.contains(field)) result.push(field);
+    }
+
+    resolvedInstanceFields.set(clsName, result);
+    return result;
+  }
+
+  /**
+   * Whether this field is blacklisted on this exact class, ignoring what it inherits.
+   */
+  public static function isBlacklistedFieldExact(clsName:String, field:String):Bool
+  {
+    if (clsName == null || clsName.length == 0) return false;
+
+    var statics:Null<Array<String>> = staticFieldsByName().get(clsName);
+    if (statics != null && statics.contains(field)) return true;
+
+    var fields:Null<Array<String>> = blacklistedInstanceFields.get(clsName);
+    return fields != null && fields.contains(field);
+  }
+
+  /**
+   * Whether this field is blacklisted on this class or on anything it extends.
+   */
+  public static function isBlacklistedField(clsName:String, field:String):Bool
+  {
+    if (clsName == null || clsName.length == 0) return false;
+
+    var statics:Null<Array<String>> = staticFieldsByName().get(clsName);
+    if (statics != null && statics.contains(field)) return true;
+
+    return blacklistedInstanceFieldsOf(clsName).contains(field);
+  }
+
+  /**
+   * Every field name any blacklist mentions.
+   */
+  public static function blacklistedFieldNames():Map<String, Bool>
+  {
+    var result:Map<String, Bool> = new Map<String, Bool>();
+
+    for (fields in staticFieldsByName())
+      for (field in fields)
+        result.set(field, true);
+
+    for (fields in blacklistedInstanceFields)
+      for (field in fields)
+        result.set(field, true);
+
+    for (field in blacklistedDynamicFieldNames.keys())
+      result.set(field, true);
+
+    return result;
+  }
+
+  /*
    * STATIC METHODS
    */
   /**
@@ -63,31 +275,6 @@ class PolymodScriptClass
   /**
    * STATIC PROPERTIES
    */
-  /**
-   * Define a list of script classes to override the default behavior of Polymod.
-   * For example, script classes should import `ScriptedSprite` instead of `Sprite`.
-   */
-  public static var scriptClassOverrides(get, never):Map<String, Class<Dynamic>>;
-
-  static var _scriptClassOverrides:Map<String, Class<Dynamic>> = null;
-
-  static function get_scriptClassOverrides():Map<String, Class<Dynamic>>
-  {
-    if (_scriptClassOverrides == null)
-    {
-      _scriptClassOverrides = new Map<String, Class<Dynamic>>();
-
-      var baseScriptClassOverrides:Map<String, Class<Dynamic>> = PolymodScriptClassMacro.listHScriptedClasses();
-
-      for (key => value in baseScriptClassOverrides)
-      {
-        _scriptClassOverrides.set(key, value);
-      }
-    }
-
-    return _scriptClassOverrides;
-  }
-
   /**
    * Define a list of all the abstracts we have available at compile time,
    * and map them to internal implementation classes.
@@ -120,6 +307,49 @@ class PolymodScriptClass
     return _abstractClassImpls;
   }
 
+  static var _baseInterfaceClasses:Array<String> = null;
+
+  /**
+   * The list of source code base interfaces classes.
+   * Automatically populated at compile time.
+   */
+  public static var baseInterfaceClasses(get, never):Array<String>;
+
+  static function get_baseInterfaceClasses():Array<String>
+  {
+    if (_baseInterfaceClasses == null)
+    {
+      _baseInterfaceClasses = new Array<String>();
+      for (key in PolymodScriptClassMacro.listInterfaceImpls().keys())
+      {
+        _baseInterfaceClasses.push(key);
+      }
+    }
+    return _baseInterfaceClasses;
+  }
+
+
+  static var _interfaceImpls:Map<String, PolymodStaticInterfaceReference> = null;
+
+  /**
+   * A list of static references for all interface classes available at runtime.
+   */
+  public static var interfaceImpls(get, never):Map<String, PolymodStaticInterfaceReference>;
+
+  static function get_interfaceImpls():Map<String, PolymodStaticInterfaceReference>
+  {
+    if (_interfaceImpls == null)
+    {
+      _interfaceImpls = new Map<String, PolymodStaticInterfaceReference>();
+
+      for (key in baseInterfaceClasses)
+      {
+        _interfaceImpls.set(key, PolymodStaticInterfaceReference.tryBuild(key));
+      }
+    }
+    return _interfaceImpls;
+  }
+
   /**
    * Define a list of `typeName -> Class` which provides a reference to each typedef,
    * since typedefs can't be normally resolved at runtime.
@@ -145,24 +375,138 @@ class PolymodScriptClass
     return _typedefs;
   }
 
+  static var _baseClassesByPackage:Map<String, Array<String>>;
+
+  /**
+   * Defines a list of classes that each package contains.
+   * Compiled at runtime through a macro to then be stored here.
+   */
+  public static var baseClassesByPackage(get, never):Map<String, Array<String>>;
+
+  static function get_baseClassesByPackage():Map<String, Array<String>>
+  {
+    if (_baseClassesByPackage == null)
+    {
+      _baseClassesByPackage = new Map<String, Array<String>>();
+      for (pkg => cls in PolymodScriptClassMacro.listPackagesList())
+      {
+        _baseClassesByPackage.set(pkg, cls);
+      }
+    }
+    return _baseClassesByPackage;
+  }
+
+  static var _scriptClassesByPackage:Map<String, Array<String>>;
+
+  /**
+   * Defines a list of scripted classes that each package contains.
+   * Reset everytime scripts are re-registered.
+   */
+  public static var scriptClassesByPackage(get, never):Map<String, Array<String>>;
+
+  static function get_scriptClassesByPackage():Map<String, Array<String>>
+  {
+    if (_scriptClassesByPackage == null)
+    {
+      _scriptClassesByPackage = new Map<String, Array<String>>();
+
+      for (cls in Interp._scriptClassDescriptors)
+      {
+        if (cls.pkg == null || cls.pkg.length == 0) continue;
+
+        var pack:String = cls.pkg.join('.');
+        var list:Array<String> = _scriptClassesByPackage.get(pack) ?? [];
+        var fullPath:String = Util.getFullClassName(cls);
+
+        if (!list.contains(fullPath)) list.push(fullPath);
+
+        _scriptClassesByPackage.set(cls.pkg.join('.'), list);
+      }
+    }
+    return _scriptClassesByPackage;
+  }
+
+  static var _classesExtendingInterfaces:Map<String, Array<String>>;
+
+  /**
+   * Defines the list of classes that extend what interfaces.
+   * Used for when we want to use `Std.isOfType` to check if a class implements an interface.
+   * @return Map<String, Array<String>>
+   */
+  public static var classesExtendingInterfaces(get, never):Map<String, Array<String>>;
+
+  static function get_classesExtendingInterfaces():Map<String, Array<String>>
+  {
+    if (_classesExtendingInterfaces == null)
+    {
+      _classesExtendingInterfaces = PolymodScriptClassMacro.listClassesExtendingInterfaces();
+
+      // Append for scripted interfaces as well.
+      @:privateAccess
+      for (key => decl in Interp._scriptClassDescriptors)
+      {
+        var interfaceExtends:Array<String> = [];
+
+        // Append any interfaces from within superclasses.
+        if (decl.extend != null)
+        {
+          var extendClsName:String = Printer.printType(decl.extend);
+          var fullClsName:String = decl.imports.get(extendClsName)?.fullPath ?? extendClsName;
+
+          var clsInterfaces:Array<String> = _classesExtendingInterfaces.get(fullClsName) ?? [];
+          interfaceExtends = interfaceExtends.concat(clsInterfaces);
+        }
+
+        for (extend in decl.implement)
+        {
+          var extendName:String = Printer.printType(extend);
+          if (extendName.indexOf('<') != -1)
+            extendName = extendName.split('<')[0];
+
+          var interfaceName:String = decl.imports.get(extendName)?.fullPath ?? extendName;
+
+          // Retrieve the interface reference first. A cache will be used if found.
+          var ref:PolymodStaticInterfaceReference = PolymodStaticInterfaceReference.tryBuild(interfaceName);
+          if (ref != null)
+          {
+            if (!interfaceExtends.contains(ref.id))
+              interfaceExtends.push(ref.id);
+
+            for (int in ref.superInterfaces)
+            {
+              if (!interfaceExtends.contains(int))
+                interfaceExtends.push(int);
+            }
+          }
+        }
+        _classesExtendingInterfaces.set(key, interfaceExtends);
+      }
+    }
+
+    return _classesExtendingInterfaces;
+  }
+
   /**
    * Register a scripted class by retrieving the script from the given path.
+   *
+   * @return `true` if the script was registered successfully, otherwise `false`.
    */
-  static function registerScriptClassByPath(path:String):Void
+  static function registerScriptClassByPath(path:String):Bool
   {
     var scriptBody = Polymod.assetLibrary.getText(path);
     if (scriptBody == null)
     {
       Polymod.error(SCRIPT_PARSE_FAILED, 'Error while loading script "${path}", could not retrieve script contents!', SCRIPT_RUNTIME);
-      return;
+      return false;
     }
     try
     {
       registerScriptClassByString(scriptBody, path);
+      return true;
     }
     catch (err:Expr.Error)
     {
-      var errLine:String = #if hscriptPos '${err.line}' #else "#???" #end;
+      var errLine:String = #if hscriptPos '${err.line}' #else '#???' #end;
       #if hscriptPos
       switch (err.e)
       #else
@@ -171,16 +515,26 @@ class PolymodScriptClass
       {
         case EUnexpected(s):
           Polymod.error(SCRIPT_PARSE_FAILED,
-            'Error while parsing function ${path}#${errLine}: EUnexpected' + '\n' + 'Unexpected token "${s}", is there invalid syntax on this line?', SCRIPT_RUNTIME);
+            'Error while parsing function ${path}#${errLine}: EUnexpected' + '\n' + 'Unexpected token "${s}", is there invalid syntax on this line?',
+            SCRIPT_RUNTIME);
+          return false;
         case EClassUnresolvedSuperclass(cls, reason):
           Polymod.error(SCRIPT_PARSE_FAILED,
             'Error while parsing class ${path}#${errLine}: EClassUnresolvedSuperclass' + '\n' + 'Unresolved superclass "${cls}", ${reason}', SCRIPT_RUNTIME);
+          return false;
+        case EInvalidAccessorCombination(accessors):
+          Polymod.error(
+            SCRIPT_PARSE_FAILED,
+            'Error while parsing function ${path}#${errLine}: EInvalidAccessorCombination' + '\n' + 'Invalid modifier combination: ${accessors.join(' + ')}', SCRIPT_RUNTIME);
+            return false;
         default:
           Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}#${errLine}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
+          return false;
       }
     }
   }
 
+  #if lime
   static function registerScriptClassByPathAsync(path:String):lime.app.Future<Bool>
   {
     var promise = new lime.app.Promise<Bool>();
@@ -194,7 +548,7 @@ class PolymodScriptClass
     Polymod.assetLibrary.loadText(path).onComplete((text) -> {
       try
       {
-        registerScriptClassByString(text);
+        registerScriptClassByString(text, path);
         promise.complete(true);
       }
       catch (err:Expr.Error)
@@ -209,14 +563,15 @@ class PolymodScriptClass
           case EUnexpected(s):
             Polymod.error(SCRIPT_PARSE_FAILED,
               'Error while parsing script ${path}#${errLine}: EUnexpected' + '\n' +
-              'Unexpected error: Unexpected token "${s}", is there invalid syntax on this line?', SCRIPT_RUNTIME);
+              'Unexpected error: Unexpected token "${s}", is there invalid syntax on this line?',
+              SCRIPT_RUNTIME);
           default:
             Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}#${errLine}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
         }
         promise.error(err);
       }
     }).onError((err) -> {
-      if (err == "404")
+      if (err == '404')
       {
         Polymod.error(SCRIPT_PARSE_FAILED, 'Error while loading script "${path}", could not retrieve script contents (404 error)!', SCRIPT_RUNTIME);
       }
@@ -229,6 +584,7 @@ class PolymodScriptClass
     // Await the promise
     return promise.future;
   }
+  #end
 
   /**
    * Returns a list of all registered classes.
@@ -252,6 +608,10 @@ class PolymodScriptClass
   public static function clearScriptedClasses():Void
   {
     scriptInterp.clearScriptClassDescriptors();
+
+    blacklistedScriptClasses = [];
+    blacklistedScriptClassStaticFields.clear();
+    blacklistedScriptClassInstanceFields.clear();
   }
 
   /**
@@ -261,9 +621,20 @@ class PolymodScriptClass
   public static function listScriptClassesExtending(clsPath:String):Array<String>
   {
     var result = [];
+
+    #if POLYMOD_CPPIA
+    // Do CPPIA first!
+    for (key in PolymodCppiaClassReference.listCppiaClassesExtending(clsPath))
+    {
+      result.push(key);
+    }
+    #end
+
     @:privateAccess
     for (key => value in Interp._scriptClassDescriptors)
     {
+      if (result.indexOf(key) != -1) continue;
+
       var superClasses = getSuperClasses(value);
       if (superClasses.indexOf(clsPath) != -1)
       {
@@ -292,7 +663,7 @@ class PolymodScriptClass
     }
 
     // Get the super class name.
-    var fullSuperClsName = (new Printer()).typeToString(classDecl.extend);
+    var fullSuperClsName = Printer.printType(classDecl.extend);
     var baseSuperClsName = switch (classDecl.extend)
     {
       case CTPath(pth, params):
@@ -313,13 +684,6 @@ class PolymodScriptClass
     }
     else
     {
-      // Templates are ignored completely since there's no type checking in HScript.
-      if (fullSuperClsName.indexOf('<') != -1)
-      {
-        fullSuperClsName = fullSuperClsName.split('<')[0];
-        baseSuperClsName = baseSuperClsName.split('<')[0];
-      }
-
       var superCls:Dynamic = null;
 
       if (classDecl.imports.exists(baseSuperClsName))
@@ -330,13 +694,28 @@ class PolymodScriptClass
           // importedClass was defined but `cls` was null. This class must have been blacklisted.
           var clsName = classDecl.pkg != null ? '${classDecl.pkg.join('.')}.${classDecl.name}' : classDecl.name;
           Polymod.error(SCRIPT_PARSE_FAILED,
-            'Could not parse superclass "${classDecl.name}" of scripted class "${clsName}". The superclass may be blacklisted.', SCRIPT_RUNTIME);
+            'Could not parse superclass "${baseSuperClsName}" of scripted class "${clsName}". The superclass may be blacklisted.', SCRIPT_RUNTIME);
           return [];
         }
         else if (importedClass != null)
         {
           superCls = importedClass.cls;
         }
+      }
+      else
+      {
+        // Try to resolve superCls class throught the path
+        var resolvedClass = importOverrides.get(fullSuperClsName) ?? typedefs.get(fullSuperClsName) ?? Type.resolveClass(fullSuperClsName);
+
+        var resolvedClassName = resolvedClass != null ? Type.getClassName(resolvedClass) : '';
+        
+        if (#if POLYMOD_WHITE_LIST (#if POLYMOD_CPPIA PolymodCppiaClassReference.hasCppiaClass(resolvedClassName) || #end
+          !importWhitelist.contains(resolvedClassName)) || #end (importOverrides.exists(resolvedClassName) && importOverrides.get(resolvedClassName) == null))
+        {
+          resolvedClass = null;
+        }
+
+        superCls = resolvedClass;
       }
 
       // Check if the superclass was resolved.
@@ -362,15 +741,21 @@ class PolymodScriptClass
       {
         // The superclass is not a scripted class or native class. Probably doesn't exist, throw an error.
         var clsName = classDecl.pkg != null ? '${classDecl.pkg.join('.')}.${classDecl.name}' : classDecl.name;
-        Polymod.error(SCRIPT_PARSE_FAILED, 'Could not parse superclass "$fullSuperClsName" of scripted class "${clsName}". Did you forget to import it?', SCRIPT_RUNTIME);
+        Polymod.error(SCRIPT_PARSE_FAILED, 'Could not parse superclass "$fullSuperClsName" of scripted class "${clsName}". Did you forget to import it?',
+          SCRIPT_RUNTIME);
         return [];
       }
     }
   }
 
-  public static function callScriptClassStaticFunction(clsName:String, funcName:String, args:Array<Dynamic> = null):Dynamic
+  public static function callScriptClassStaticFunction(clsName:String, funcName:String, args:Array<Dynamic> = null, rethrow:Bool = false):Dynamic
   {
-    return scriptInterp.callScriptClassStaticFunction(clsName, funcName, args);
+    return scriptInterp.callScriptClassStaticFunction(clsName, funcName, args, rethrow);
+  }
+
+  public static function hasScriptClassStaticField(clsName:String, funcName:String):Bool
+  {
+    return scriptInterp.hasScriptClassStaticField(clsName, funcName);
   }
 
   public static function hasScriptClassStaticFunction(clsName:String, funcName:String):Bool
@@ -378,15 +763,124 @@ class PolymodScriptClass
     return scriptInterp.hasScriptClassStaticFunction(clsName, funcName);
   }
 
-  public static function getScriptClassStaticField(clsName:String, fieldName:String):Dynamic
+  public static function getScriptClassStaticField(clsName:String, fieldName:String, bypassAccessor:Bool = false):Dynamic
   {
-    return scriptInterp.getScriptClassStaticField(clsName, fieldName);
+    return scriptInterp.getScriptClassStaticField(clsName, fieldName, bypassAccessor);
   }
 
-  public static function setScriptClassStaticField(clsName:String, fieldName:String, fieldValue:Dynamic):Dynamic
+  public static function setScriptClassStaticField(clsName:String, fieldName:String, fieldValue:Dynamic, bypassAccessor:Bool = false):Dynamic
   {
-    return scriptInterp.setScriptClassStaticField(clsName, fieldName, fieldValue);
+    return scriptInterp.setScriptClassStaticField(clsName, fieldName, fieldValue, bypassAccessor);
   }
+
+  public static function reloadPersistentStaticFields():Void
+  {
+    scriptInterp.reloadPersistentStaticFields();
+  }
+
+  // Override version of Std.isOfType so we're able to test for scripted classes.
+  public static function isOfType(v:Dynamic, t:Dynamic):Bool
+  {
+    if (v == null || t == null) return false;
+
+    if (t is PolymodEnum)
+    {
+      if (v is PolymodEnum.PolymodEnumValue)
+      {
+        return v.parentEnum.getFullName() == t.getFullName();
+      }
+      return false;
+    }
+
+    var typeClassDecl:ClassDecl = null;
+    var typeInterface:PolymodStaticInterfaceReference = null;
+    var typeFullName:String = '';
+
+    if (t is PolymodStaticInterfaceReference)
+    {
+      var ref = cast(t, PolymodStaticInterfaceReference);
+      typeInterface = ref;
+      typeFullName = typeInterface.id; // `id` is always the full package name for an interface.
+    }
+    else if (t is PolymodStaticClassReference)
+    {
+      var o = cast(t, PolymodStaticClassReference);
+      typeClassDecl = o.cls;
+      typeFullName = Util.getFullClassName(typeClassDecl);
+    }
+    else
+    {
+      typeFullName = Util.getTypeNameOf(t);
+    }
+
+    // Check again for a class descriptor just in case.
+    // We check for the full package name in case the scripted class was packaged.
+    if (typeClassDecl == null && typeInterface == null)
+    {
+      var typeNameSplit:Array<String> = typeFullName.split('.');
+      var typeName:String = typeNameSplit.length < 1 ? typeFullName : typeNameSplit[typeNameSplit.length - 1];
+
+      typeClassDecl = Interp.findScriptClassDescriptor(typeFullName) ?? Interp.findScriptClassDescriptor(typeName) ?? null;
+      if (typeClassDecl != null)
+      {
+        // Re-assign full package.
+        typeFullName = Util.getFullClassName(typeClassDecl);
+      }
+    }
+
+    // `v` can be a PolymodScriptClass if you call `this` from a scripted class.
+    if (v._asc != null || v is PolymodScriptClass)
+    {
+      var proxy:PolymodAbstractScriptClass = switch (v)
+      {
+        case (_._asc != null) => true: v._asc;
+        default: cast v;
+      }
+      var fullClassName:String = proxy.fullyQualifiedName;
+      if (typeInterface != null)
+      {
+        // This scripted class does not extend an interface.
+        if (!classesExtendingInterfaces.exists(fullClassName))
+          return false;
+
+        // Check for whether the interface exists in the extends list.
+        var interfaceList:Array<String> = classesExtendingInterfaces.get(fullClassName);
+        return interfaceList.contains(typeFullName);
+      }
+      else
+      {
+        var allPackages:Array<String> = [fullClassName].concat(getSuperClasses(proxy._c));
+
+        // Check whether the base class or any super classes are the same type as the type class.
+        return allPackages.indexOf(typeFullName) != -1;
+      }
+    }
+
+    // This interface reference is from a source code class.
+    if (typeInterface != null && typeInterface.interfaceDecl == null)
+    {
+      var clsName:String = Util.getTypeNameOf(v);
+
+      // This scripted class does not extend an interface.
+      if (!classesExtendingInterfaces.exists(clsName)) return false;
+
+      // Check for whether the interface exists in the extends list.
+      var interfaceList:Array<String> = classesExtendingInterfaces.get(clsName);
+
+      return interfaceList.contains(typeFullName);
+    }
+
+    // If we're on this line then it means `v` isn't a scripted class and `t` is instead.
+    // We can safely return false since source classes won't be able to extend scripted classes anyway.
+    if (typeClassDecl != null)
+    {
+      return false;
+    }
+
+    // Fallback to using the regular Std.isOfType
+    return #if (haxe_ver >= 4.2) Std.isOfType #else Std.is #end (v, t);
+  }
+
 
   /**
    * INSTANCE METHODS
@@ -404,10 +898,20 @@ class PolymodScriptClass
         {
           targetClass = null;
         }
-        else if (scriptClassOverrides.exists(clsPath))
+        #if POLYMOD_CPPIA
+        else if (PolymodCppiaClassReference.hasCppiaClass(clsPath))
         {
-          targetClass = scriptClassOverrides.get(clsPath);
+          if (!PolymodCppiaClassReference.isExtendableCppiaClass(clsPath))
+          {
+            Polymod.error(SCRIPT_PARSE_FAILED,
+              'Cannot extend compiled class ("${Util.getFullClassName(c)}" tried extending "$clsPath"). Mark it with @:hscriptExtendable and rebuild the compiled script.',
+              SCRIPT_RUNTIME);
+            return;
+          }
+
+          targetClass = PolymodCppiaClassReference.getCppiaClass(clsPath);
         }
+        #end
         else if (c.imports.exists(clsName))
         {
           var importedClass:ClassImport = c.imports.get(clsName);
@@ -415,7 +919,8 @@ class PolymodScriptClass
           {
             if (untyped !importedClass.cls._isHScriptedClass)
             {
-              Polymod.error(SCRIPT_PARSE_FAILED, 'Cannot extend non-scriptable class ("${Util.getFullClassName(c)}" tried extending "${pth.join('.')}").', SCRIPT_RUNTIME);
+              Polymod.error(SCRIPT_PARSE_FAILED, 'Cannot extend non-scriptable class ("${Util.getFullClassName(c)}" tried extending "${pth.join('.')}").',
+                SCRIPT_RUNTIME);
               return;
             }
             else
@@ -434,7 +939,19 @@ class PolymodScriptClass
         }
         else
         {
-          Polymod.error(SCRIPT_PARSE_FAILED, 'Could not determine target class for "${pth.join('.')}" (unregistered type?)', SCRIPT_RUNTIME);
+          // Try to resolve the target class throught the path
+          targetClass = importOverrides.get(clsPath) ?? typedefs.get(clsPath) ?? Type.resolveClass(clsPath);
+          var targetClassName = targetClass != null ? Type.getClassName(targetClass) : '';
+          if (targetClass == null || interfaceImpls.exists(clsPath))
+          {
+            targetClass = null;
+            Polymod.error(SCRIPT_PARSE_FAILED, 'Could not determine target class for "${pth.join('.')}" (unregistered type?)', SCRIPT_RUNTIME);
+          }
+          else if (#if POLYMOD_WHITE_LIST !importWhitelist.contains(targetClassName) || #end (importOverrides.exists(targetClassName) && importOverrides.get(targetClassName) == null))
+          {
+            targetClass = null;
+            Polymod.error(SCRIPT_PARSE_FAILED, 'Could not determine target class for "${pth.join('.')}" (blacklisted type?)', SCRIPT_RUNTIME);
+          }
         }
       default:
         if (c.extend != null)
@@ -444,23 +961,52 @@ class PolymodScriptClass
     }
     _interp = new Interp(targetClass, this);
     _c = c;
+
+    validateInterfaces();
+    _interp.validateClassMetadata();
     buildCaches();
 
+    // Instantiate the super class first.
+    // Calling the constructor will be handled later.
+    if (_c.extend != null)
+    {
+      createSuperClass();
+    }
+  }
+
+  public function callConstructor(?args:Array<Dynamic>):Void
+  {
     var ctorField = findField("new");
     if (ctorField != null)
     {
+      // The superclass constructor will be called inside of here.
       callFunction("new", args);
-      if (superClass == null && _c.extend != null)
+      if (_c.extend != null && !_superConstructorCalled)
       {
         _interp.error(EClassSuperNotCalled);
       }
     }
     else if (_c.extend != null)
     {
-      createSuperClass(args);
+      _superConstructorCalled = true;
+
+      // This class doesn't have a custom constructor, so we use the superclasses constructor.
+      if (Std.isOfType(superClass, PolymodScriptClass))
+      {
+        superClass.callConstructor(args);
+      }
+      else
+      {
+        // Create the native super class since we don't have a custom constructor
+        createSuperClass(args);
+      }
     }
+    _constructorArgs = args;
+
+    validateClassFields();
   }
 
+  var _superConstructorCalled:Bool = false;
   var __superClassFieldList:Array<String> = null;
 
   public function superHasField(name:String):Bool
@@ -491,50 +1037,63 @@ class PolymodScriptClass
     return __superClassFieldList.indexOf(name) != -1;
   }
 
+  public function getConstructorArgs():Array<Dynamic>
+  {
+    return _constructorArgs;
+  }
+
   private function createSuperClass(args:Array<Dynamic> = null)
   {
-    if (_c.extend == null)
-    {
-      _interp.error(EClassInvalidSuper);
-    }
+    args ??= [];
 
-    if (args == null)
-    {
-      args = [];
-    }
-
-    var fullExtendString = new Printer().typeToString(_c.extend);
-
-    // Templates are ignored completely since there's no type checking in HScript.
-    if (fullExtendString.indexOf('<') != -1)
-    {
-      fullExtendString = fullExtendString.split('<')[0];
-    }
+    var fullExtendString = Printer.printType(_c.extend);
 
     // Build an unqualified path too.
+    var fullExtendPath:String = _c.imports.get(fullExtendString)?.fullPath ?? fullExtendString;
     var fullExtendStringParts = fullExtendString.split('.');
     var extendString = fullExtendStringParts[fullExtendStringParts.length - 1];
 
-    var classDescriptor = Interp.findScriptClassDescriptor(fullExtendString);
+    var classDescriptor = Interp.findScriptClassDescriptor(fullExtendPath);
     if (classDescriptor != null)
     {
-      var abstractSuperClass:PolymodAbstractScriptClass = new PolymodScriptClass(classDescriptor, args);
-      superClass = abstractSuperClass;
+      var ref:PolymodStaticClassReference = PolymodStaticClassReference.tryBuild(fullExtendPath);
+
+      var clsInstance = ref.instantiate(args, false);
+      if (clsInstance != null)
+      {
+        if (Std.isOfType(clsInstance, PolymodScriptClass))
+          superClass = clsInstance;
+
+        // Set the top ASC to this class.
+        // This'll be recursive to other classes for if the superclass extends something else.
+        superClass.topASC = this;
+      }
+      else
+      {
+        superClass = null;
+      }
     }
     else
     {
+      // We'll wait for the super constructor for it to be called.
+      if (!_superConstructorCalled)
+        return;
+
       var clsToCreate:Class<Dynamic> = null;
 
-      if (scriptClassOverrides.exists(fullExtendString))
+      #if POLYMOD_CPPIA
+      if (PolymodCppiaClassReference.hasCppiaClass(fullExtendString))
       {
-        clsToCreate = scriptClassOverrides.get(fullExtendString);
+        clsToCreate = PolymodCppiaClassReference.getCppiaClass(fullExtendString);
 
         if (clsToCreate == null)
         {
-          _interp.error(EClassUnresolvedSuperclass(fullExtendString, 'WHY?'));
+          _interp.error(EClassUnresolvedSuperclass(fullExtendString, 'no loaded compiled script provides it'));
         }
       }
-      else if (_c.imports.exists(extendString))
+      else
+      #end
+      if (_c.imports.exists(extendString))
       {
         clsToCreate = _c.imports.get(extendString).cls;
 
@@ -545,24 +1104,105 @@ class PolymodScriptClass
       }
       else
       {
-        _interp.error(EClassUnresolvedSuperclass(extendString, 'missing import'));
+        clsToCreate = _interp.resolveDottedPath(fullExtendPath);
       }
-
       superClass = Type.createInstance(clsToCreate, args);
-    }
 
-    // Throw an error if the script class has an instance field with the same name as one from the super class.
+      // Set the asc field to be the most topASC class.
+      // This is because native class functions call asc script functions from top to bottom.
+      Reflect.setField(superClass, '_asc', getMostTopASC());
+    }
+  }
+
+  private function validateClassFields():Void
+  {
+    if (superClass == null) return;
     for (f in _c.fields)
     {
       switch (f.kind)
       {
         case KVar(v):
-          if (!f.access.contains(AStatic) && superHasField(f.name))
+          if (superHasField(f.name))
           {
-            throw 'Redefinition of variable "${f.name}" from superclass not allowed';
+            // Throw an error if the script class has an instance field with the same name as one from the super class.
+            throw 'Redefinition of variable "${f.name}" from superclass not allowed.';
+          }
+        case KFunction(fn):
+          // Look up the function in the superclasses.
+          var func:Dynamic = findSuperFunction(f.name);
+
+          if (superHasField(f.name) && func == null)
+          {
+            // Throw an error if a function redefines a superclass variable.
+            throw 'Redefinition of variable "${f.name}" from superclass not allowed.';
           }
 
-        case _:
+          #if POLYMOD_STRICT_SYNTAX
+          if (f.access.contains(AOverride) && func == null)
+          {
+            // Native class constructors can not be retrieved at runtime so `findSuperFunction` does not account for them so we ignore them.
+            if (f.name == 'new' && !Std.isOfType(superClass, PolymodScriptClass)) continue;
+
+            // Throw an error if a function is declared overwritten but isn't overriding anything.
+            throw 'Field ' + '"${f.name}"' + ' is declared "override"' + " but doesn't override any field.";
+          }
+          else if (!f.access.contains(AOverride) && func != null)
+          {
+            if (f.name == 'new') continue;
+
+            var superClassPackage:String = '';
+            if (superClass is PolymodScriptClass)
+            {
+              superClassPackage = Util.getFullClassName((cast superClass : PolymodScriptClass)._c);
+            }
+            else
+            {
+              superClassPackage = Util.getTypeNameOf(superClass);
+            }
+
+            // Throw an error if a function is overriden but doesn't have the override accessor.
+            throw 'Field "' + f.name + '" should be declared with "override" since it is inherited from superclass "$superClassPackage".';
+          }
+          else if (f.access.contains(AOverride) && superClass == null)
+          {
+            // Throw an error if the override accessor is used with no super class.
+            throw 'Invalid modifier: override on field "${f.name}" of class that has no parent.';
+          }
+          else if (fn.isdynamic && func != null)
+          {
+            // If it's a native Haxe function, verify if it can be dynamically overridden by testing assignment.
+            if (Reflect.isFunction(func))
+            {
+              // Traverse up the script superclasses to find the native base class.
+              var _super = superClass;
+              while (Std.isOfType(_super, PolymodScriptClass))
+              {
+                _super = _super.superClass;
+              }
+
+              try
+              {
+                // Attempt to assign the function. will throw an error if the native field is not dynamic.
+                Reflect.setField(_super, f.name, func);
+              }
+              catch (e:Dynamic)
+              {
+                throw 'Field "${f.name}" in superclass is not dynamic and cannot be overridden as dynamic.';
+              }
+            }
+            else if (func.isdynamic != null && !func.isdynamic) // If it's a script FunctionDecl, check its explicit 'isdynamic' flag.
+            {
+              throw 'Field "${f.name}" in superclass is not dynamic and cannot be overridden as dynamic.';
+            }
+          }
+          #end
+
+          if (func != null && ((!Reflect.isFunction(func) && func.isfinal) || PolymodFinalMacro.getFinalsOf(superClass).contains(f.name)))
+          {
+            throw 'Cannot override final function "${f.name}" from superclass.';
+          }
+
+        default:
       }
     }
   }
@@ -587,21 +1227,21 @@ class PolymodScriptClass
   public function callFunction(fnName:String, ?args:Array<Dynamic>):Null<Dynamic>
   {
     var field = findField(fnName);
-    var fn = (field != null) ? findFunction(fnName, true) : null;
+    var fn = (field != null) ? findFunction(fnName) : null;
 
     if (fn != null)
     {
-      // previousValues is used to restore variables after they are shadowed in the local scope.
-      var previousValues:Map<String, Dynamic> = [];
-
-      // Copy the locals and store them for later.
-      var localsCopy:Map<String, {r:Dynamic, ?isfinal:Null<Bool>}> = _interp.locals.copy();
-
       var r:Dynamic = null;
       try
       {
-        previousValues = _interp.setFunctionValues(fn, args, fnName);
-        r = _interp.executeEx(fn.expr);
+        if (fn.isdynamic && _interp.functions.exists(fnName))
+        {
+          r = Reflect.callMethod(this, _interp.functions.get(fnName), args);
+        }
+        else
+        {
+          r = _interp.executeFunction(fn, fnName, args);
+        }
       }
       catch (err:Expr.Error)
       {
@@ -610,25 +1250,17 @@ class PolymodScriptClass
         // Purge the function from the cache so it is not called again.
         purgeFunction(fnName);
       }
-
-      // This NEEDS to run regardless of the function succeeding or not, or else the previous values might be lost.
-      for (a in fn.args)
+      catch (error)
       {
-        if (previousValues.exists(a.name))
-        {
-          _interp.variables.set(a.name, previousValues.get(a.name));
-        }
-        else
-        {
-          // We don't want to remove variables that were defined as globals in the script.
-          if (this.findVar(a.name, true) != null) continue;
+        var callStack:String = polymod.util.Util.fetchCallStack();
 
-          _interp.variables.remove(a.name);
-        }
+        Polymod.error(
+          SCRIPT_RUNTIME_EXCEPTION,
+          'An uncaught exception was thrown while calling scripted instance function "$fullyQualifiedName#$fnName()":\n$error\n$callStack',
+          SCRIPT_RUNTIME
+        );
+        return null;
       }
-
-      // Restore the locals.
-      _interp.locals = localsCopy;
 
       return r;
     }
@@ -654,7 +1286,8 @@ class PolymodScriptClass
       {
         Polymod.error(SCRIPT_RUNTIME_EXCEPTION,
           'Error while calling function ${fnName}(): EInvalidAccess' + '\n' +
-          'Script does not have function "${fnName}"! Define it or call the correct script function or superclass function.', SCRIPT_RUNTIME);
+          'Script does not have function "${fnName}"! Define it or call the correct script function or superclass function.',
+          SCRIPT_RUNTIME);
         return null;
       }
 
@@ -669,7 +1302,8 @@ class PolymodScriptClass
         }
       });
 
-      return Reflect.callMethod(superClass, fn, fixedArgs);
+      // OVERRIDE CHANGE: Make sure to call the `scriptCallSuper` function instead of using Reflect to prevent recursion.
+      return this._interp.fcall_super(this.superClass, fnName, fixedArgs);
     }
   }
 
@@ -681,10 +1315,33 @@ class PolymodScriptClass
    */
   public function hasScriptFunction(name:String):Bool
   {
-    var field = findField(name);
-    var fn = (field != null) ? findFunction(name, true) : null;
+    return findFunction(name) != null;
+  }
 
-    return fn != null;
+  /**
+   * Checks if the class has a function with the given name.
+   * This checks the current script, scripted superclasses, native superclasses, or special functions.
+   * @param fnName The name of the function to check.
+   * @return `true` if the class has a function with the given name, `false` otherwise.
+   */
+  public function hasFunction(fnName:String):Bool
+  {
+    if (hasScriptFunction(fnName))
+    {
+      return true;
+    }
+
+    if (fnName == 'toString')
+    {
+      return true;
+    }
+
+    if (findSuperFunction(fnName) != null)
+    {
+      return true;
+    }
+
+    return false;
   }
 
   /**
@@ -708,15 +1365,108 @@ class PolymodScriptClass
 
   private var _c:ClassDecl;
   private var _interp:Interp;
+  private var _interfacesList:Map<String, PolymodStaticInterfaceReference>;
 
   public var superClass:Dynamic = null;
   public var topASC(default, null):Null<PolymodAbstractScriptClass>;
+
+  public var inBypassAccessor:Bool = false;
+
+  /**
+   * whether only the scripted fields should be taken into account.
+   * This prevents an infinite recursion on the Reflect side.
+   */
+  public var scriptOnly:Bool = false;
 
   public var fullyQualifiedName(get, null):String;
 
   private inline function get_fullyQualifiedName():String
   {
     return Util.getFullClassName(_c);
+  }
+
+  private function validateInterfaces():Void
+  {
+    if (_c.implement.length == 0) return;
+
+    _interfacesList = new Map<String, PolymodStaticInterfaceReference>();
+    for (implement in _c.implement)
+    {
+      var extendName:String = Printer.printType(implement);
+      if (extendName.indexOf('<') != -1)
+        extendName = extendName.split('<')[0];
+
+      var interfacePath:String = _c.imports.get(extendName)?.fullPath ?? extendName;
+
+      // Attempt to resolve the interface.
+      var ref = PolymodStaticInterfaceReference.tryBuild(interfacePath);
+
+      if (ref == null)
+      {
+        this._interp.error(ECustom("You can only implement an interface"));
+      }
+      else
+      {
+        // We need to check that this interface aren't already extended through a super class.
+        // Else, this interface is redundant.
+        var superClasses:Array<String> = getSuperClasses(_c);
+        for (cls in superClasses)
+        {
+          if (classesExtendingInterfaces.exists(cls))
+          {
+            // We can assume the super interfaces are satisfied as long as this top interface is.
+            if (classesExtendingInterfaces.get(cls).contains(ref.id))
+            {
+              continue;
+            }
+          }
+        }
+
+        // We retrieve the current list of super interfaces to check that we don't accidentally implement a super interface to the class.
+        var currentSuperInterfaceList:Array<String> = [];
+        for (inter in _interfacesList)
+        {
+          currentSuperInterfaceList = currentSuperInterfaceList.concat(inter.superInterfaces);
+        }
+
+        // Don't append this interface if the class already implements it.
+        if (!_interfacesList.exists(ref.id) && !currentSuperInterfaceList.contains(ref.id))
+        {
+          _interfacesList.set(ref.id, ref);
+        }
+      }
+    }
+
+    var satisfiedList:Array<PolymodStaticInterfaceReference> = [];
+    for (interfaceRef in _interfacesList)
+    {
+      var errors:Array<String> = interfaceRef.trySatisfy(_c, satisfiedList);
+      if (errors.length > 0)
+      {
+        throw errors.join('\n');
+      }
+      satisfiedList.push(interfaceRef);
+    }
+  }
+
+  /**
+   * Retrieves the most top abstract script class of this instance.
+   * @return Null<PolymodAbstractScriptClass
+   */
+  public function getMostTopASC():Null<PolymodAbstractScriptClass>
+  {
+    if (topASC == null)
+      return this;
+
+    var mostTopASC = this.topASC;
+    while (mostTopASC != null)
+    {
+      if (mostTopASC.topASC == null)
+        return mostTopASC;
+
+      mostTopASC = mostTopASC.topASC;
+    }
+    return null;
   }
 
   /**
@@ -726,7 +1476,7 @@ class PolymodScriptClass
    *                  If true, ignore uncached fields.
    * @param excludeStatic If true, exclude static fields.
    */
-  private function findFunction(name:String, cacheOnly:Bool = true, excludeStatic:Bool = true):Null<FunctionDecl>
+  private function findFunction(name:String, cacheOnly:Bool = true):Null<FunctionDecl>
   {
     if (_cachedFunctionDecls != null && _cachedFunctionDecls.exists(name))
     {
@@ -739,7 +1489,6 @@ class PolymodScriptClass
     switch (fn.kind)
     {
       case KFunction(func):
-        if (excludeStatic && fn.access.contains(AStatic)) return null;
         _cachedFunctionDecls.set(name, func);
         return func;
       default:
@@ -757,20 +1506,22 @@ class PolymodScriptClass
       return _cachedSuperFunctionDecls.get(name);
     }
 
-    if (Std.isOfType(superClass, PolymodScriptClass))
+    var _super:Dynamic = superClass;
+    while (Std.isOfType(_super, PolymodScriptClass))
     {
-      var func = Reflect.field(superClass, name);
-      if (func == null) return null;
+      var func = _super.findFunction(name);
+      if (func == null)
+      {
+        _super = _super.superClass;
+        continue;
+      }
 
       _cachedSuperFunctionDecls.set(name, func);
       return func;
     }
 
-    // OVERRIDE CHANGE: Use __super_ when calling superclass
-    var fixedName = '__super_${name}';
-
-    var func = Reflect.field(superClass, fixedName);
-    if (func == null) return null;
+    var func = Reflect.field(_super, name);
+    if (func == null || !Reflect.isFunction(func)) return null;
     _cachedSuperFunctionDecls.set(name, func);
     return func;
   }
@@ -789,6 +1540,7 @@ class PolymodScriptClass
     if (_cachedFunctionDecls != null)
     {
       _cachedFunctionDecls.remove(name);
+      _cachedFunctionCalls.remove(name);
     }
   }
 
@@ -854,9 +1606,12 @@ class PolymodScriptClass
     return _cachedFunctionDecls;
   }
 
+  private var _constructorArgs(default, null):Array<Dynamic>;
+
   private var _cachedFieldDecls:Map<String, FieldDecl> = [];
   private var _cachedSuperFunctionDecls:Map<String, Dynamic> = [];
   private var _cachedFunctionDecls:Map<String, FunctionDecl> = [];
+  private var _cachedFunctionCalls:Map<String, Dynamic> = [];
   private var _cachedVarDecls:Map<String, VarDecl> = [];
   private var _cachedUsingFunctions:Map<String, Array<Dynamic>->Dynamic> = [];
 
@@ -865,6 +1620,7 @@ class PolymodScriptClass
     _cachedFieldDecls.clear();
     _cachedSuperFunctionDecls.clear();
     _cachedFunctionDecls.clear();
+    _cachedFunctionCalls.clear();
     _cachedVarDecls.clear();
     _cachedUsingFunctions.clear();
 
@@ -872,16 +1628,15 @@ class PolymodScriptClass
 
     for (f in _c.fields)
     {
-      if (_cachedFieldDecls.exists(f.name))
-      {
-        throw 'Duplicate field name "${f.name}" in class "${_c.name}"';
-      }
-
       _cachedFieldDecls.set(f.name, f);
       switch (f.kind)
       {
         case KFunction(fn):
           _cachedFunctionDecls.set(f.name, fn);
+          _cachedFunctionCalls.set(f.name, Reflect.makeVarArgs(function(args:Array<Dynamic>)
+          {
+            return callFunction(f.name, args);
+          }));
         case KVar(v):
           _cachedVarDecls.set(f.name, v);
           if (v.expr != null)
@@ -916,28 +1671,133 @@ class PolymodScriptClass
   }
 
   /**
-   * Populates a string map with functions from a 'using' class.
-   * @param clsDecl The class to retrieve functions from.
-   * @param usingCache The map to populate.
+   * Populates the given class decl with a list of using functions
+   * @param clsDecl The class to populate the list from.
+   * @param usingCache The cache to add to.
    */
-  public static function buildExtensionFunctionCache(clsDecl:ClassDecl, usingCache:Map<String, Array<Dynamic>->Dynamic>):Void
+  public static function buildExtensionFunctionCache(clsDecl:ClassDecl, usingCache):Void
   {
-    for (_ => u in clsDecl.usings)
+    var fullClassName:String = Util.getFullClassName(clsDecl);
+    if (Interp._classDeclUsingCache.exists(fullClassName))
     {
-      var fields = Type.getClassFields(u.cls);
-      if (fields.length == 0) continue;
-
-      for (fld in fields)
+      for (field => func in Interp._classDeclUsingCache.get(fullClassName))
       {
-        var field:Dynamic = Reflect.getProperty(u.cls, fld);
+        usingCache.set(field, func);
+      }
+      return;
+    }
+
+    var usingCacheList = new Map<String, Array<Dynamic>->Dynamic>();
+
+    // Append using cache for any `using` keywords.
+    for (u in clsDecl.usings)
+    {
+      for (field => func in buildUsingListCache(u.fullPath) ?? [])
+      {
+        usingCacheList.set(field, func);
+      }
+    }
+
+    // Append using cache for any metadata.
+    for (m in clsDecl.meta)
+    {
+      if (m.name == ':using')
+      {
+        var clsMetaName:String = Printer.toString(m.params[0]);
+        var cls:String = clsDecl.imports.get(clsMetaName)?.fullPath ?? clsMetaName;
+
+        for (field => func in buildUsingListCache(cls) ?? [])
+        {
+          usingCacheList.set(field, func);
+
+        }
+      }
+    }
+
+    for (field => func in usingCacheList)
+    {
+      usingCache.set(field, func);
+    }
+    Interp._classDeclUsingCache.set(fullClassName, usingCacheList);
+  }
+
+  /**
+   * Populates a string map with functions from a 'using' class.
+   * @param cls The path to the class
+   * @return A list of using functions available.
+   */
+  public static function buildUsingListCache(clsName:String):Map<String, Array<Dynamic>->Dynamic>
+  {
+    var createUsingFromNative = (cls:Class<Dynamic>) ->
+    {
+      if (cls == null)
+        return null;
+
+      var fields = Type.getClassFields(cls);
+      if (fields.length == 0) return null;
+
+      var usingMap:Map<String, Array<Dynamic>->Dynamic> = [];
+
+      var noUsingFields:Array<String> = PolymodFinalMacro.getNoUsingFieldsOf(clsName);
+      for (clsField in fields)
+      {
+        if (blacklistedStaticFields.exists(cls) && blacklistedStaticFields.get(cls).contains(clsField) || noUsingFields.contains(clsField)) continue;
+
+        var field:Dynamic = Reflect.getProperty(cls, clsField);
         if (!Reflect.isFunction(field)) continue;
 
-        var func:Dynamic = function(params:Array<Dynamic>) {
-          return Reflect.callMethod(u.cls, field, params);
+        var func:Dynamic = function(params:Array<Dynamic>)
+        {
+          return Reflect.callMethod(cls, field, params);
         }
-
-        usingCache.set(fld, func);
+        usingMap.set(clsField, func);
       }
+      return usingMap;
+    }
+
+    var createUsingFromScriptClass = (path:String) ->
+    {
+      var scriptDecl:ClassDecl = Interp._scriptClassDescriptors.get(path);
+      var fields:Array<FieldDecl> = scriptDecl.staticFields;
+      if (fields.length == 0) return null;
+
+      var usingMap:Map<String, Array<Dynamic>->Dynamic> = [];
+      for (fld in fields)
+      {
+        switch (fld.kind)
+        {
+          case KFunction(f):
+            if (fld.meta.findIndex((m) -> m.name == ':noUsing') != -1)
+              continue;
+
+            var fldName = fld.name;
+
+            var func:Dynamic = function(params:Array<Dynamic>)
+            {
+              return callScriptClassStaticFunction(path, fldName, params);
+            };
+            usingMap.set(fldName, func);
+
+          default:
+            // do nothing
+        }
+      }
+      return usingMap;
+    }
+
+    if (Interp._scriptClassDescriptors.exists(clsName))
+    {
+      return createUsingFromScriptClass(clsName);
+    }
+    else
+    {
+      var cls:Class<Dynamic> = null;
+      if (importOverrides.exists(clsName))
+        cls = importOverrides.get(clsName);
+      else
+        cls = Type.resolveClass(clsName);
+      
+      return createUsingFromNative(cls);
     }
   }
 }

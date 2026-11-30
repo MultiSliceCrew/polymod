@@ -78,14 +78,17 @@ class Tools
       case EArrayDecl(el):
         for (e in el)
           f(e);
+      case EComprehension(e, _):
+        f(e);
       case ENew(_, el):
         for (e in el)
           f(e);
       case EThrow(e):
         f(e);
-      case ETry(e, _, _, c):
+      case ETry(e, catches):
         f(e);
-        f(c);
+        for (c in catches)
+          f(c.e);
       case EObject(fl):
         for (fi in fl)
           f(fi.e);
@@ -108,6 +111,172 @@ class Tools
         f(e);
       case ECheckType(e, _):
         f(e);
+    }
+  }
+
+  /**
+   * `EnumValueTools.equals` doesn't work with `Expr` so we have to manually do it.
+   * Thankfully not every Expr is used in a case so we don't have to check for everything.
+   * @param e1 The first expression to check
+   * @param e2 The second expression to check
+   * @return Whether the expressions are recursively equal.
+   */
+  public static function switchExprEquals(e1:ExprDef, e2:ExprDef):Bool
+  {
+    switch (e1)
+    {
+      case EConst(c):
+        switch (e2)
+        {
+          case EConst(c2):
+            return c.equals(c2);
+          default:
+            return false;
+        }
+      case EIdent(v1):
+        switch (e2)
+        {
+          case EIdent(v2): return v1 == v2;
+          default: return false;
+        }
+      case EVar(n, t, e):
+        switch (e2)
+        {
+          case EVar(n2, t2, e2):
+            return n == n2 && t.equals(t2) && switchExprEquals(expr(e), expr(e2));
+          default: return false;
+        }
+      case EFinal(n, t, e):
+        switch (e2)
+        {
+          case EFinal(n2, t2, e2):
+            return n == n2 && Type.enumEq(t, t2) && switchExprEquals(expr(e), expr(e2));
+          default: return false;
+        }
+      case EParent(e):
+        switch (e2)
+        {
+          case EParent(e2):
+            return switchExprEquals(expr(e), expr(e2));
+          default: return false;
+        }
+      case EBlock(e):
+        switch (e2)
+        {
+          case EBlock(e2):
+            if (e.length != e2.length)
+              return false;
+
+            for (i in 0...e.length)
+            {
+              if (!switchExprEquals(expr(e[i]), expr(e2[i])))
+                return false;
+            }
+            return true;
+          default:
+            return false;
+        }
+      case EField(e, f):
+        switch (e2)
+        {
+          case EField(e2, f2):
+            if (!switchExprEquals(expr(e), expr(e2))) return false;
+            if (f != f2) return false;
+            return true;
+          default:
+            return false;
+        }
+      case EBinop(op, expr1, expr2):
+        switch (e2)
+        {
+          case EBinop(op2, e2_1, e2_2):
+            if (!switchExprEquals(expr(expr1), expr(e2_1))) return false;
+            if (!switchExprEquals(expr(expr2), expr(e2_2))) return false;
+            if (op != op2) return false;
+
+            return true;
+          default:
+            return false;
+        }
+      case EUnop(op, prefix, e):
+        switch (e2)
+        {
+          case EUnop(op2, prefix2, e2):
+            if (op != op2) return false;
+            if (prefix != prefix2) return false;
+            if (!switchExprEquals(expr(e), expr(e2))) return false;
+
+            return true;
+          default:
+            return false;
+        }
+      case ECall(e, params):
+        switch (e2)
+        {
+          case ECall(e2, params2):
+            if (params.length != params2.length) return false;
+
+            for (i in 0...params2.length)
+            {
+              if (!switchExprEquals(expr(params[i]), expr(params2[i]))) return false;
+            }
+            if (!switchExprEquals(expr(e), expr(e2))) return false;
+            return true;
+          default:
+            return false;
+        }
+      case ECast(e, t):
+        switch (e2)
+        {
+          case ECast(e2, t2):
+            if (!switchExprEquals(expr(e), expr(e2))) return false;
+            if (t != null && t.equals(t2)) return false;
+            return true;
+          default:
+            return false;
+        }
+      case EArray(e, index):
+        switch (e2)
+        {
+          case EArray(e2, index2):
+            if (!switchExprEquals(expr(e), expr(e2))) return false;
+            if (!switchExprEquals(expr(index), expr(index2))) return false;
+
+            return true;
+          default:
+            return false;
+        }
+      case EArrayDecl(e):
+        switch (e2)
+        {
+          case EArrayDecl(e2):
+            if (e.length != e2.length) return false;
+
+            for (i in 0...e.length)
+            {
+              if (!switchExprEquals(expr(e[i]), expr(e2[i]))) return false;
+            }
+            return true;
+          default:
+            return false;
+        }
+      case EObject(fl):
+        switch (e2)
+        {
+          case EObject(fl2):
+            if (fl.length != fl2.length) return false;
+
+            for (i in 0...fl.length)
+            {
+              if (fl[i].name != fl2[i].name) return false;
+              if (!switchExprEquals(expr(fl[i].e), expr(fl2[i].e))) return false;
+            }
+            return true;
+          default:
+            return false;
+        }
+      default:
+        return false;
     }
   }
 
@@ -134,12 +303,13 @@ class Tools
       case EReturn(e): EReturn(if (e != null) f(e) else null);
       case EArray(e, i): EArray(f(e), f(i));
       case EArrayDecl(el): EArrayDecl([for (e in el) f(e)]);
+      case EComprehension(e, isMap): EComprehension(f(e), isMap);
       case ENew(cl, el): ENew(cl, [for (e in el) f(e)]);
       case EThrow(e): EThrow(f(e));
-      case ETry(e, v, t, c): ETry(f(e), v, t, f(c));
+      case ETry(e, catches): ETry(f(e), [for (c in catches) {name: c.name, t: c.t, e: f(c.e)}]);
       case EObject(fl): EObject([for (fi in fl) {name: fi.name, e: f(fi.e)}]);
       case ETernary(c, e1, e2): ETernary(f(c), f(e1), f(e2));
-      case ESwitch(e, cases, def): ESwitch(f(e), [for (c in cases) {values: [for (v in c.values) f(v)], expr: f(c.expr)}], def == null ? null : f(def));
+      case ESwitch(e, cases, def): ESwitch(f(e), [for (c in cases) {values: [for (v in c.values) f(v)], guard: (c.guard == null ? null : f(c.guard)), expr: f(c.expr)}], def == null ? null : f(def));
       case EMeta(name, args, e): EMeta(name, args == null ? null : [for (a in args) f(a)], f(e));
       case ECheckType(e, t): ECheckType(f(e), t);
     }
@@ -192,5 +362,24 @@ class Tools
       default:
     }
     return callb(key, value, it);
+  }
+
+  /**
+   * Follows a `CType` until it hits the innermost one possible, akin to `haxe.macro.TypeTools.follow`.
+   * @param t The `CType` to follow.
+   * @param once Whether this function should call itself recursively.
+   * @return CType
+   */
+  public static function follow(t:CType, once:Bool = false):CType
+  {
+    var result:CType = switch (t)
+    {
+      case CTParent(t): t;
+      case CTNamed(_, t): t;
+      case CTOpt(t): t;
+      default: t;
+    }
+    if (!once && result != t) result = follow(result);
+    return result;
   }
 }

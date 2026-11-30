@@ -1,22 +1,12 @@
 package polymod.fs;
 
-import polymod.util.VersionUtil;
-import polymod.Polymod;
-import polymod.fs.ZipFileSystem.ZipFileSystemParams;
-#if !sys
-class SysZipFileSystem extends polymod.fs.StubFileSystem
-{
-  public function new(params:ZipFileSystemParams)
-  {
-    super(params);
-    Polymod.error(POLYMOD_FUNCTIONALITY_NOT_IMPLEMENTED, "This file system not supported for this platform, and is only intended for use on sys targets", INIT);
-  }
-}
-#else
+#if sys
 import haxe.Constraints.IMap;
 import haxe.ds.StringMap;
 import haxe.io.Bytes;
 import haxe.io.Path;
+import polymod.Polymod;
+import polymod.fs.ZipFileSystem.ZipFileSystemParams;
 import polymod.util.Util;
 import polymod.util.InsensitiveMap;
 import polymod.util.zip.ZipParser;
@@ -53,11 +43,10 @@ class SysZipFileSystem extends SysFileSystem
   {
     super(params);
     filesLocations = PolymodConfig.caseInsensitiveZipLoading ? new InsensitiveMap() : new StringMap();
-    zipParsers = new Map<String, ZipParser>();
+    zipParsers = [];
     fileDirectories = [];
 
-    if (params.autoScan == null) params.autoScan = true;
-    if (params.autoScan) addAllZips();
+    if (params.autoScan ?? true) addAllZips();
   }
 
   #if (!windows)
@@ -72,6 +61,73 @@ class SysZipFileSystem extends SysFileSystem
     return super.getPathLike(path);
   }
   #end
+
+  public override function onLoadMod(modId:String):Void
+  {
+    if (!PolymodConfig.fileLock) return;
+
+    var modDir:Null<String> = scanModDirectoriesForId(modId);
+    if (modDir == null)
+    {
+      Polymod.debug('Could not find mod dir for ID $modId');
+      return;
+    }
+
+    var zipPath:Null<String> = filesLocations.get(Util.pathJoin(modRoot, modDir));
+    if (zipPath == null)
+    {
+      // The mod is a folder mod. Establish a file lock on the metadata file.
+      super.onLoadMod(modId);
+      return;
+    }
+
+    var zipParser:Null<ZipParser> = (zipPath != null) ? zipParsers.get(zipPath) : null;
+
+    if (zipParser != null)
+    {
+      // The mod is a ZIP mod. Establish a file lock.
+      zipParser.persistFileHandle = true;
+    }
+    else
+    {
+      Polymod.debug('Issue with zip parser?');
+      return;
+    }
+  }
+
+  public override function onUnloadMod(modId:String):Void
+  {
+    if (!PolymodConfig.fileLock) return;
+
+    var modDir:Null<String> = scanModDirectoriesForId(modId);
+    if (modDir == null)
+    {
+      Polymod.debug('Could not find mod dir for ID $modId');
+      return;
+    }
+
+    var zipPath:Null<String> = filesLocations.get(modDir);
+    var zipParser:Null<ZipParser> = (zipPath != null) ? zipParsers.get(zipPath) : null;
+
+    if (zipParser != null)
+    {
+      // The mod is a ZIP mod. Clear the file lock.
+      zipParser.persistFileHandle = false;
+    }
+    else
+    {
+      // The mod is a folder mod. Clear a file lock on the metadata file.
+      super.onUnloadMod(modId);
+    }
+  }
+
+  function isModDirInZip(dirName:String):Bool
+  {
+    var modPath = Util.pathJoin(modRoot, dirName);
+    if (!exists(modPath)) return false;
+
+    return fileDirectories.contains(modPath);
+  }
 
   /**
    * Retrieve file bytes by pulling them from the ZIP file.
@@ -90,15 +146,23 @@ class SysZipFileSystem extends SysFileSystem
       // we go directly to the zip file and extract the individual file.
 
       // Determine which zip the target file is in.
-      var zipPath = filesLocations.get(path);
-      var zipParser = zipParsers.get(zipPath);
-      var modId = Path.withoutExtension(Path.withoutDirectory(zipPath));
+      var zipPath:Null<String> = filesLocations.get(path);
+      var zipParser:Null<ZipParser> = zipPath != null ? zipParsers.get(zipPath) : null;
 
-      var innerPath = path;
+      // Check that the ZIP is valid.
+      if (zipParser == null || !zipParser.isValid())
+      {
+        purgeZipPath(zipPath);
+        return null;
+      }
+
+      var modId:String = Path.withoutExtension(Path.withoutDirectory(zipPath));
+
+      var innerPath:String = path;
       // Remove mod root from path
       if (innerPath.startsWith(modRoot))
       {
-        innerPath = innerPath.substring(modRoot.endsWith("/") ? modRoot.length : modRoot.length + 1);
+        innerPath = innerPath.substring(modRoot.endsWith('/') ? modRoot.length : modRoot.length + 1);
       }
       // Remove mod ID from path
       if (innerPath.startsWith(modId))
@@ -113,7 +177,18 @@ class SysZipFileSystem extends SysFileSystem
         Polymod.debug('Could not access file $innerPath from ZIP ${zipParser.fileName}.');
         return null;
       }
-      var fileBytes = fileHeader.readData();
+
+      var fileBytes:Null<Bytes> = null;
+      try
+      {
+        fileBytes = fileHeader.readData();
+      }
+      catch (e)
+      {
+        // An error occurred while reading the file from the ZIP.
+        Polymod.error(MOD_ARCHIVE_READ_FAILED, 'Failed to read file bytes from archive, is it corrupt?\n$path\n${e}');
+      }
+      fileHeader.cleanupFileHandle();
       return fileBytes;
     }
   }
@@ -136,40 +211,48 @@ class SysZipFileSystem extends SysFileSystem
     return super.isDirectory(path);
   }
 
-  public override function scanMods(?apiVersionRule:VersionRule):Array<ModMetadata> {
+  public override function scanMods(?apiVersionRule:VersionRule):Array<ModMetadata>
+  {
+    validateZipCache();
+
     var result:Array<ModMetadata> = super.scanMods(apiVersionRule);
 
     var knownDirectories:Array<String> = [for (key => value in this.modMetadataLocations) value];
 
     // Also add all mods in subdirectories in ZIP files.
     // This is needed because `SysFileSystem.scanMods` only finds metadata files at the root of the ZIP.
-    for (modDir in fileDirectories) {
+    for (modDir in fileDirectories)
+    {
       // Get the directory relative to the mod root, rather than relative to the working dir.
       var baseDir:String = modDir.replace('$modRoot/', '');
 
-      if (knownDirectories.contains(baseDir)) {
+      if (knownDirectories.contains(baseDir))
+      {
         // We've already found mod metadata there.
         continue;
       }
 
-      if (!exists(modDir)) {
+      if (!exists(modDir))
+      {
         // No directory there.
         continue;
       }
 
       var metaFile = Util.pathJoin(modDir, PolymodConfig.modMetadataFile);
-      if (!exists(metaFile)) {
+      if (!exists(metaFile))
+      {
         // No mod metadata there.
         continue;
       }
 
-      var meta:ModMetadata = this.getMetadataByDir(baseDir, PolymodErrorOrigin.SCAN);
-      if (meta == null) {
+      var meta:ModMetadata = this.getMetadataByModDir(baseDir, PolymodErrorOrigin.SCAN);
+      if (meta == null)
+      {
         // Unparsable mod metadata there.
         continue;
       }
 
-      if (!VersionUtil.match(meta.apiVersion, apiVersionRule))
+      if (!meta.isCompatible(apiVersionRule))
       {
         // Incompatible mod metadata there.
         Polymod.warning(MOD_API_VERSION_MISMATCH,
@@ -186,47 +269,31 @@ class SysZipFileSystem extends SysFileSystem
     return result;
   }
 
-  override function scanModDirectoriesForId(modId:String, ?origin:PolymodErrorOrigin):Null<ModMetadata> {
-    // Scan ALL ZIP directories for mod metadata with the matching location.
-    for (dir in fileDirectories)
+  override public function scanModDirectoriesForId(modId:String, ?origin:PolymodErrorOrigin):Null<String>
+  {
+    // Get the directory that the mod metadata is in from cache.
+    var knownDirectory:Null<String> = modMetadataLocations.get(modId);
+    if (knownDirectory != null) return knownDirectory;
+
+    // Rescan any archives that got added since the file system was first built.
+    addAllZips();
+
+    // Scan ALL ZIP directories for mod metadata with the matching location. Includes subdirectories.
+    for (modPath in fileDirectories)
     {
-      var modPath = Util.pathJoin(modRoot, dir);
-      if (exists(modPath))
-      {
-        var meta:ModMetadata = null;
+      // Check for a metadata file within the zipped directory.
+      var modMetadataPath:String = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
+      if (!exists(modMetadataPath)) continue;
 
-        var metaFile = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
-        var iconFile = Util.pathJoin(modPath, PolymodConfig.modIconFile);
+      var modMetadata:Null<ModMetadata> = ModMetadata.fromJsonStr(getFileContent(modMetadataPath), origin);
+      if (modMetadata == null) continue;
 
-        if (!exists(metaFile)) continue;
-        else
-        {
-          var metaText = getFileContent(metaFile);
-          meta = ModMetadata.fromJsonStr(metaText, origin);
-        }
+      var modDir:String = modPath.replace('$modRoot/', '');
+      var id:String = (modMetadata.id != '') ? modMetadata.id : modDir;
 
-        if (meta == null) continue;
+      modMetadataLocations.set(id, modDir);
 
-        // If we found a mod metadata, cache its location for later!
-        modMetadataLocations.set(meta.id, dir);
-
-        if (meta.id != modId && dir != modId) continue;
-        meta.dirName = dir;
-        meta.modPath = modPath;
-
-        if (!exists(iconFile))
-        {
-          Polymod.warning(MOD_MISSING_ICON, 'Could not find mod icon file: $iconFile', origin);
-        }
-        else
-        {
-          var iconBytes = getFileBytes(iconFile);
-          meta.icon = iconBytes;
-          meta.iconPath = iconFile;
-        }
-
-        return meta;
-      }
+      if (id == modId) return modDir;
     }
 
     return super.scanModDirectoriesForId(modId, origin);
@@ -235,7 +302,7 @@ class SysZipFileSystem extends SysFileSystem
   public override function readDirectory(path:String):Array<String>
   {
     // Remove trailing slash
-    if (path.endsWith("/")) path = path.substring(0, path.length - 1);
+    if (path.endsWith('/')) path = path.substring(0, path.length - 1);
 
     var result = super.readDirectory(path);
     result = (result == null) ? [] : result;
@@ -251,17 +318,19 @@ class SysZipFileSystem extends SysFileSystem
       {
         if (Path.directory(insensitive ? file.toLowerCase() : file) == path)
         {
-          result.push(Path.withoutDirectory(file));
+          if (!result.contains(Path.withoutDirectory(file))) result.push(Path.withoutDirectory(file));
         }
       }
       for (dir in fileDirectories)
       {
         if (Path.directory(insensitive ? dir.toLowerCase() : dir) == path)
         {
-          result.push(Path.withoutDirectory(dir));
+          if (!result.contains(Path.withoutDirectory(dir))) result.push(Path.withoutDirectory(dir));
         }
       }
     }
+
+    result = result.filterUnique();
 
     return result;
   }
@@ -271,7 +340,7 @@ class SysZipFileSystem extends SysFileSystem
    */
   public function addAllZips():Void
   {
-    Polymod.debug('Searching for ZIP files in ' + modRoot);
+    Polymod.debug('Searching for archives (${PolymodConfig.archiveModExt}) in $modRoot');
     // Use SUPER because we don't want to add in files within the ZIPs.
     var modRootContents = super.readDirectory(modRoot);
 
@@ -281,25 +350,45 @@ class SysZipFileSystem extends SysFileSystem
 
       // Skip directories.
       if (isDirectory(filePath)) continue;
+      // Skip registered mods.
+      if (zipParsers.exists(filePath)) continue;
 
       // Only process ZIP files.
-      if (StringTools.endsWith(filePath, ".zip"))
+      for (archiveExt in PolymodConfig.archiveModExt)
       {
-        Polymod.debug('- $filePath');
-        addZipFile(filePath);
+        if (StringTools.endsWith(filePath, archiveExt))
+        {
+          Polymod.debug('- $filePath');
+          try
+          {
+            addZipFile(filePath);
+          }
+          catch (e)
+          {
+            Polymod.warning(MOD_ARCHIVE_READ_FAILED, 'Failed to read archive, skipping it, is it corrupt?\n$filePath\n${e}');
+          }
+        }
       }
     }
 
     var zipCount = [for (x in zipParsers.keys()) x].length;
-    Polymod.debug('Loaded ${zipCount} ZIP files containing ${fileDirectories.length} directories.');
+    Polymod.debug('Loaded ${zipCount} archives files containing ${fileDirectories.length} directories.');
   }
 
-  public function addZipFile(zipPath:String)
+  /**
+   * Add a ZIP file to the PolymodFileSystem.
+   *
+   * @param zipPath The path to the ZIP file.
+   */
+  public function addZipFile(zipPath:String):Void
   {
     // Strip the path and extension to get the mod ID.
     var modId = Path.withoutExtension(Path.withoutDirectory(zipPath));
 
     var zipParser = new ZipParser(zipPath);
+
+    // NOTE: If creating and freeing the file handle is too expensive,
+    // you can set persistFileHandle to `true`.
 
     // SysZipFileSystem doesn't actually use the internal `files` map.
     // We populate it here simply so we know the files are there.
@@ -320,15 +409,65 @@ class SysZipFileSystem extends SysFileSystem
       var fileDirectory = Path.directory(fullFilePath);
       // Resolving recursively ensures parent directories are registered.
       // If the directory is already registered, its parents are already registered as well.
-      while (fileDirectory != "" && !fileDirectories.contains(fileDirectory))
+      while (fileDirectory != '' && !fileDirectories.contains(fileDirectory))
       {
         fileDirectories.push(fileDirectory);
+        filesLocations.set(fileDirectory, zipPath);
         fileDirectory = Path.directory(fileDirectory);
       }
     }
 
     // Store the ZIP parser for later use.
     zipParsers.set(zipPath, zipParser);
+  }
+
+  function validateZipCache():Void
+  {
+    for (zipPath => zipParser in zipParsers)
+    {
+      // Check that the associated ZIP is still valid.
+      if (zipParser == null || !zipParser.isValid())
+      {
+        purgeZipPath(zipPath);
+      }
+    }
+  }
+
+  /**
+   * The provided ZIP path has been determined to be invalid.
+   * Any files or directories u
+   *
+   * @param zipPath
+   */
+  function purgeZipPath(zipPath:String):Void
+  {
+    Polymod.debug('Purging invalid ZIP: ${zipPath}');
+
+    zipParsers.remove(zipPath);
+
+    for (filePath => fileZipPath in filesLocations)
+    {
+      if (fileZipPath == zipPath)
+      {
+        Polymod.debug('  - ${filePath}');
+        filesLocations.remove(filePath);
+        if (fileDirectories.contains(filePath)) fileDirectories.remove(filePath);
+      }
+    }
+  }
+}
+#end
+
+#if !sys
+/**
+ * Fallback used when the `sys` packages required by `SysZipFileSystem` are not available.
+ */
+class SysZipFileSystem extends polymod.fs.StubFileSystem
+{
+  public function new(params:ZipFileSystemParams)
+  {
+    super(params);
+    Polymod.error(POLYMOD_FUNCTIONALITY_NOT_IMPLEMENTED, 'This file system not supported for this platform, and is only intended for use on sys targets', INIT);
   }
 }
 #end
