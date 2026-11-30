@@ -47,6 +47,7 @@ enum Token
   TDoubleDot;
   TMeta(s:String);
   TPrepro(s:String);
+  TRegex(pattern:String, flags:String);
 }
 
 // NOTE: Refers to string interpolation
@@ -483,6 +484,8 @@ class Parser
           default:
             return parseExprNext(mk(EConst(c)));
         }
+      case TRegex(pattern, flags):
+        return parseExprNext(mk(ENew("EReg", [mk(EConst(CString(pattern)), p1), mk(EConst(CString(flags)), p1)]), p1));
       case TPOpen:
         tk = token();
         if (tk == TPClose)
@@ -1151,6 +1154,8 @@ class Parser
           }
         }
         mk(ESwitch(e, cases, def), p1, tokenMax);
+      case "untyped":
+        parseExpr();
       case "cast":
         if (maybe(TPOpen))
         {
@@ -2813,6 +2818,11 @@ class Parser
             }
           }
           invalidChar(char);
+        case "~".code:
+          char = readChar();
+          if (char == "/".code) return readRegex();
+          this.char = char;
+          return TOp("~");
         default:
           if (ops[char])
           {
@@ -3074,7 +3084,53 @@ class Parser
       case TDoubleDot: ":";
       case TMeta(id): "@" + id;
       case TPrepro(id): "#" + id;
+      case TRegex(pattern, flags): "~/" + pattern + "/" + flags;
     }
+  }
+
+  function readRegex():Token
+  {
+    var pattern = new StringBuf();
+    while (true)
+    {
+      var char = readChar();
+      if (StringTools.isEof(char) || char == 10)
+      {
+        error(EUnterminatedString, tokenMin, tokenMin);
+        break;
+      }
+      if (char == "/".code) break;
+      if (char == "\\".code)
+      {
+        var next = readChar();
+        if (next == "/".code)
+        {
+          pattern.addChar(next);
+        }
+        else
+        {
+          pattern.addChar(char);
+          pattern.addChar(next);
+        }
+        continue;
+      }
+      pattern.addChar(char);
+    }
+
+    var flags = new StringBuf();
+    while (true)
+    {
+      var char = readChar();
+      if (char == "i".code || char == "g".code || char == "m".code || char == "s".code || char == "u".code)
+      {
+        flags.addChar(char);
+        continue;
+      }
+      this.char = char;
+      break;
+    }
+
+    return TRegex(pattern.toString(), flags.toString());
   }
 
   static function get_preprocessorValues()
