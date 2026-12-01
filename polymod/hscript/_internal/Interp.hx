@@ -827,7 +827,7 @@ class Interp
         this._classDeclOverride = previousClassDecl;
         if (rethrow) throw err;
 
-        PolymodScriptClass.reportError(err, clsName, fnName);
+        reportScriptError(err, clsName, fnName);
         // A script error occurred while executing the script function.
         // Purge the function from the cache so it is not called again.
         // purgeStaticFunction(clsName, fnName);
@@ -1926,6 +1926,27 @@ class Interp
     }
   }
 
+  public var onError:Null<(err:Expr.Error, className:Null<String>, functionName:Null<String>) -> Void> = null;
+
+  public static var defaultMaxLoopIterations:Int = 0;
+
+  public var maxLoopIterations:Int = defaultMaxLoopIterations;
+
+  inline function checkLoopLimit(count:Int):Void
+  {
+    if (maxLoopIterations > 0 && count > maxLoopIterations) error(ECustom('Loop stopped after $maxLoopIterations iterations'));
+  }
+
+  public function reportScriptError(err:Expr.Error, ?className:String, ?functionName:String):Void
+  {
+    if (onError != null)
+    {
+      onError(err, className, functionName);
+      return;
+    }
+    PolymodScriptClass.reportError(err, className, functionName);
+  }
+
   public function execute(expr:Expr):Null<Dynamic>
   {
     // If this function is being called (and not executeEx),
@@ -1940,7 +1961,7 @@ class Interp
     catch (err:Expr.Error)
     {
       this.currentFunction = null;
-      PolymodScriptClass.reportError(err, getClassFullyQualifiedName());
+      reportScriptError(err, getClassFullyQualifiedName());
       return null;
     }
     catch (err:Dynamic)
@@ -2584,6 +2605,11 @@ class Interp
 
     if (arr == null) error(ENullObjectReference('array[$index]'));
     if (isMap(arr)) return getMapValue(arr, index);
+    if (Std.isOfType(arr, Array) && !Std.isOfType(index, Int))
+    {
+      if (!Std.isOfType(index, Float)) return null;
+      index = Std.int(index);
+    }
 
     return arr[index];
   }
@@ -2692,7 +2718,7 @@ class Interp
         }
         catch (err:Expr.Error)
         {
-          PolymodScriptClass.reportError(err, getClassFullyQualifiedName(), name);
+          reportScriptError(err, getClassFullyQualifiedName(), name);
           r = null;
         }
         catch (err:Dynamic)
@@ -3841,8 +3867,10 @@ class Interp
   function doWhileLoop(econd:Expr, bodyFn:Void->Void):Void
   {
     var old = declared.length;
+    var count:Int = 0;
     do
     {
+      checkLoopLimit(++count);
       if (!loopRun(bodyFn)) break;
     } while (isTrue(expr(econd)));
     restore(old);
@@ -3851,8 +3879,10 @@ class Interp
   function whileLoop(econd:Expr, bodyFn:Void->Void):Void
   {
     var old = declared.length;
+    var count:Int = 0;
     while (isTrue(expr(econd)))
     {
+      checkLoopLimit(++count);
       if (!loopRun(bodyFn)) break;
     }
     restore(old);
@@ -3912,8 +3942,10 @@ class Interp
       old: locals.get(n)
     });
     var it = makeIterator(expr(it));
+    var count:Int = 0;
     while (it.hasNext())
     {
+      checkLoopLimit(++count);
       locals.set(n, {
         r: it.next()
       });
@@ -3934,8 +3966,10 @@ class Interp
       old: locals.get(vv)
     });
     var it = makeKeyValueIterator(expr(it));
+    var count:Int = 0;
     while (it.hasNext())
     {
+      checkLoopLimit(++count);
       var v = it.next();
       locals.set(vk, {
         r: v.key

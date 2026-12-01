@@ -433,6 +433,41 @@ class Polymod
     return assetLibrary.modDirs;
   }
 
+  public static function getLoadedMods():Array<ModMetadata>
+  {
+    return prevModsLoaded.copy();
+  }
+
+  public static function getModMetadata(modId:String):Null<ModMetadata>
+  {
+    for (mod in prevModsLoaded)
+      if (mod != null && mod.id == modId) return mod;
+    return null;
+  }
+
+  public static function isModLoaded(modId:String):Bool
+  {
+    return getModMetadata(modId) != null;
+  }
+
+  public static function isModGlobal(modId:String):Bool
+  {
+    var mod:Null<ModMetadata> = getModMetadata(modId);
+    return mod != null && mod.isGlobal;
+  }
+
+  public static function getModIdOf(assetId:String):Null<String>
+  {
+    if (assetLibrary == null || assetId == null) return null;
+    return assetLibrary.modIdOf(assetId);
+  }
+
+  public static function listFilesOfMod(modId:String, ?type:PolymodAssetType):Array<String>
+  {
+    if (assetLibrary == null) return [];
+    return assetLibrary.listDirectly(modId, type);
+  }
+
   /**
    * Retrieve the IFileSystem instance currently in use by Polymod.
    * This may be useful if you're using a MemoryFileSystem or a custom file system that you want to call functions on.
@@ -1589,6 +1624,8 @@ class ModMetadata
    */
   public var metadata:Map<String, String>;
 
+  public var isGlobal:Bool = false;
+
   /**
    * A list of dependencies.
    * These other mods must be also be loaded in order for this mod to load,
@@ -1695,6 +1732,7 @@ class ModMetadata
       Reflect.setField(meta, key, metadata.get(key));
     }
     Reflect.setField(json, 'metadata', meta);
+    if (isGlobal) Reflect.setField(json, 'isGlobal', true);
     return Json.stringify(json, null, '    ');
   }
 
@@ -1752,6 +1790,7 @@ class ModMetadata
     }
     m.license = JsonHelp.str(json, 'license');
     m.metadata = JsonHelp.mapStr(json, 'metadata');
+    m.isGlobal = Reflect.field(json, 'isGlobal') == true;
 
     try
     {

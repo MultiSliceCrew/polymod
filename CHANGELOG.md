@@ -7,8 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## Added
 - Regular expression literals in scripts: `~/pattern/flags` (flags `i`, `g`, `m`, `s` and `u`), the same as Haxe source.
 - `untyped expr` is accepted in scripts and evaluates `expr`.
+- `Interp.onError` lets each interpreter handle its own script errors (for example to show them in game) instead of the global error popup, for top level code, functions and callbacks.
+- `Interp.maxLoopIterations` (and `Interp.defaultMaxLoopIterations`) stops `while`, `do while` and `for` loops that run more times than allowed, so a broken script cannot freeze the game.
+- `ModMetadata.isGlobal`, read from `isGlobal` in the mod metadata and written back by `toJsonStr()`.
+- `Polymod.getLoadedMods()`, `getModMetadata(modId)`, `isModLoaded(modId)`, `isModGlobal(modId)`, `getModIdOf(assetId)` and `listFilesOfMod(modId, type)`.
 ## Changed
 - Merged the latest FunkinCrew/polymod changes.
+- Reading an array with a non numeric index (`array["name"]`) returns `null` instead of the first element on C++ targets; float indexes are truncated.
 
 # [2.0.0] - 2026-06-25
 This update to Polymod is the culmination of many breaking changes and feature additions made to improve the scripted class system, and make it more closely resemble Haxe source.
