@@ -26,6 +26,83 @@ import polymod.hscript._internal.Expr;
 
 class Tools
 {
+  /**
+   * The number of edits between two names, ignoring letter case.
+   */
+  public static function distance(a:String, b:String):Int
+  {
+    var first:String = a.toLowerCase();
+    var second:String = b.toLowerCase();
+    if (first == second) return a == b ? 0 : 1;
+    var previous:Array<Int> = [for (i in 0...second.length + 1) i];
+    for (i in 0...first.length)
+    {
+      var current:Array<Int> = [i + 1];
+      for (j in 0...second.length)
+      {
+        var cost:Int = first.charCodeAt(i) == second.charCodeAt(j) ? 0 : 1;
+        var value:Int = previous[j] + cost;
+        if (previous[j + 1] + 1 < value) value = previous[j + 1] + 1;
+        if (current[j] + 1 < value) value = current[j] + 1;
+        current.push(value);
+      }
+      previous = current;
+    }
+    return previous[second.length];
+  }
+
+  /**
+   * Finds the closest name to a misspelled one, or `null` when none is close enough.
+   */
+  public static function suggest(name:String, candidates:Iterable<String>):Null<String>
+  {
+    if (name == null || name.length == 0) return null;
+    var limit:Int = name.length <= 4 ? 1 : (name.length <= 8 ? 2 : 3);
+    var best:Null<String> = null;
+    var bestDistance:Int = limit + 1;
+    for (candidate in candidates)
+    {
+      if (candidate == null || candidate == name || candidate.length == 0) continue;
+      if (Math.abs(candidate.length - name.length) > limit) continue;
+      var current:Int = distance(name, candidate);
+      if (current < bestDistance)
+      {
+        best = candidate;
+        bestDistance = current;
+      }
+    }
+    return bestDistance <= limit ? best : null;
+  }
+
+  /**
+   * Finds the closest type path to a misspelled one, comparing the type names first.
+   */
+  public static function suggestPath(path:String, candidates:Iterable<String>):Null<String>
+  {
+    if (path == null || path.length == 0) return null;
+    var name:String = path.substr(path.lastIndexOf('.') + 1);
+    var pack:String = path.lastIndexOf('.') > 0 ? path.substr(0, path.lastIndexOf('.')) : '';
+    var limit:Int = name.length <= 4 ? 1 : (name.length <= 8 ? 2 : 3);
+    var best:Null<String> = null;
+    var bestScore:Int = 1 << 30;
+    for (candidate in candidates)
+    {
+      if (candidate == null || candidate == path) continue;
+      var candidateName:String = candidate.substr(candidate.lastIndexOf('.') + 1);
+      if (Math.abs(candidateName.length - name.length) > limit) continue;
+      var nameDistance:Int = distance(name, candidateName);
+      if (nameDistance > limit) continue;
+      var candidatePack:String = candidate.lastIndexOf('.') > 0 ? candidate.substr(0, candidate.lastIndexOf('.')) : '';
+      var score:Int = nameDistance * 1000 + (candidatePack == pack ? 0 : distance(pack, candidatePack));
+      if (score < bestScore)
+      {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
   public static function iter(e:Expr, f:Expr->Void)
   {
     switch (expr(e))

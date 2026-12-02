@@ -1283,7 +1283,7 @@ class Interp
       return v;
     }
 
-    error(EUnknownVariable(id));
+    unknownVariable(id);
     return null;
   }
 
@@ -2154,6 +2154,55 @@ class Interp
     }
   }
 
+  function unknownVariable(id:String):Null<Dynamic>
+  {
+    var suggestion:Null<String> = null;
+    try
+    {
+      suggestion = Tools.suggest(id, variableCandidates());
+    }
+    catch (_:Dynamic) {}
+    if (suggestion != null) return error(ECustom('Unknown variable "$id". Did you mean "$suggestion"?'));
+    return error(EUnknownVariable(id));
+  }
+
+  function variableCandidates():Array<String>
+  {
+    var result:Array<String> = [];
+    if (locals != null) for (name in locals.keys()) result.push(name);
+    if (variables != null) for (name in variables.keys()) result.push(name);
+    var decl:Null<ClassDecl> = getClassDecl();
+    if (decl != null)
+    {
+      if (decl.fields != null) for (field in decl.fields) result.push(field.name);
+      if (decl.staticFields != null) for (field in decl.staticFields) result.push(field.name);
+      if (decl.imports != null) for (name in decl.imports.keys()) result.push(name);
+    }
+    if (_proxy != null)
+    {
+      var parent:Dynamic = _proxy.superClass;
+      if (parent != null && !Std.isOfType(parent, PolymodScriptClass))
+      {
+        var cls:Null<Class<Dynamic>> = Type.getClass(parent);
+        if (cls != null) for (name in Type.getInstanceFields(cls)) result.push(name);
+      }
+    }
+    return result;
+  }
+
+  static function importSuggestion(path:String):String
+  {
+    try
+    {
+      var candidates:Array<String> = [for (key in PolymodScriptClass.classTypedefs.keys()) key];
+      for (name in PolymodScriptClass.listScriptClasses()) candidates.push(name);
+      var suggestion:Null<String> = Tools.suggestPath(path, candidates);
+      if (suggestion != null) return ' Did you mean "$suggestion"?';
+    }
+    catch (_:Dynamic) {}
+    return '';
+  }
+
   public function error(e:#if hscriptPos ErrorDef #else Error #end,
     rethrow = false):Null<Dynamic>
   {
@@ -2437,7 +2486,7 @@ class Interp
     }
 
     // If we're here, the field definitely doesn't exist.
-    error(EUnknownVariable(id));
+    unknownVariable(id);
 
     return null;
   }
@@ -4547,7 +4596,7 @@ class Interp
         }
 
         // If we're here, the field doesn't exist on the proxy.
-        error(EUnknownVariable(f));
+        unknownVariable(f);
       }
     }
     else if (isHScriptedClass(o))
@@ -4722,7 +4771,7 @@ class Interp
       }
       else
       {
-        error(EUnknownVariable(f));
+        unknownVariable(f);
       }
       return v;
     }
@@ -5457,7 +5506,7 @@ class Interp
 
         if (_scriptTypedefs.exists(imp.fullPath)) continue;
 
-        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath}. Check to ensure the module exists and is spelled correctly.', SCRIPT_RUNTIME);
+        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath}. Check to ensure the module exists and is spelled correctly.' + importSuggestion(imp.fullPath), SCRIPT_RUNTIME);
       }
     }
 
@@ -5718,7 +5767,7 @@ class Interp
           }
         }
 
-        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath}. Check to ensure the module exists and is spelled correctly.', SCRIPT_RUNTIME);
+        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath}. Check to ensure the module exists and is spelled correctly.' + importSuggestion(imp.fullPath), SCRIPT_RUNTIME);
       }
 
       // Add the scripted usings.
