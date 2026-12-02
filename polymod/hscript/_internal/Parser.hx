@@ -791,10 +791,6 @@ class Parser
     {
       error(EUnexpectedKeyword(name, type), currentPos, currentPos);
     }
-    else if (isType && !~/^_*[A-Z]/.match(name))
-    {
-      error(EInvalidTypeName(type), currentPos, currentPos);
-    }
   }
 
   function isMapCompr(e:Expr):Bool
