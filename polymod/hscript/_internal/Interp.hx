@@ -2478,10 +2478,14 @@ class Interp
         importedClass.abs = PolymodScriptClass.abstractClassImpls.get(fullPath);
         break;
       }
-      else if (PolymodScriptClass.typedefs.exists(fullPath))
+      else if (PolymodScriptClass.classTypedefs.exists(fullPath))
       {
-        importedClass.cls = PolymodScriptClass.typedefs.get(fullPath);
+        importedClass.cls = PolymodScriptClass.classTypedefs.get(fullPath);
         break;
+      }
+      else if (PolymodScriptClass.enumTypedefs.exists(fullPath))
+      {
+        importedClass.enm = PolymodScriptClass.enumTypedefs.get(fullPath);
       }
       else if (!PolymodScriptClass.interfaceImpls.exists(fullPath)) // Base interfaces can be resolved, we don't want that.
       {
@@ -2656,11 +2660,18 @@ class Interp
 
       case EForGen(it, e):
         return expr_EForGen(it, e);
+      case EEReg(r, opt):
+        return expr_EEReg(r, opt);
 
     }
     return null;
   }
 
+  @:noInline function expr_EEReg(r:String, opt:String):EReg
+  {
+    return new EReg(r, opt);
+  }
+  
   @:noInline function expr_EForGen(it:Expr, e:Expr):Null<Dynamic>
   {
     Tools.getKeyIterator(it, (vk, vv, it) ->
@@ -3930,7 +3941,7 @@ class Interp
     var scripted = PolymodStaticClassReference.tryBuild(path);
     if (scripted != null) return scripted;
 
-    var cls:Null<Class<Dynamic>> = PolymodScriptClass.typedefs.get(path) ?? Type.resolveClass(path);
+    var cls:Null<Class<Dynamic>> = PolymodScriptClass.classTypedefs.get(path) ?? Type.resolveClass(path);
 
     #if POLYMOD_WHITE_LIST
     var clsName = cls == null ? '' : Type.getClassName(cls);
@@ -3946,7 +3957,7 @@ class Interp
     #end
     if (cls != null) return cls;
 
-    return Type.resolveEnum(path);
+    return PolymodScriptClass.enumTypedefs.get(path) ?? Type.resolveEnum(path);
   }
 
   function getIdent(e:Expr):Null<String>
@@ -5743,7 +5754,7 @@ class Interp
 
       var fullPath:String = cls.imports.get(superClassPath)?.fullPath ?? superClassPath;
 
-      var clsExtend = PolymodScriptClass.importOverrides.get(fullPath) ?? PolymodScriptClass.typedefs.get(fullPath) ?? Type.resolveClass(fullPath);
+      var clsExtend = PolymodScriptClass.importOverrides.get(fullPath) ?? PolymodScriptClass.classTypedefs.get(fullPath) ?? Type.resolveClass(fullPath);
 
       #if POLYMOD_CPPIA
       if (PolymodCppiaClassReference.isInactiveCppiaClass(fullPath)) clsExtend = null;
@@ -5833,7 +5844,7 @@ class Interp
     var pack:String = wildcardImport.fullPath;
     var classesToImport:Array<String> = [];
 
-    if (PolymodScriptClass.baseClassesByPackage.exists(pack))
+    if (PolymodScriptClass.baseClassesByPackage.exists(pack) && pack != 'polymod' && !pack.startsWith('polymod.'))
       classesToImport = classesToImport.concat(PolymodScriptClass.baseClassesByPackage.get(pack));
 
     if (PolymodScriptClass.scriptClassesByPackage.exists(pack))
@@ -5974,6 +5985,8 @@ class Interp
     {
       for (clsName in classesToImport)
       {
+        if (clsName.endsWith('_Impl_')) continue; // Exclude implementation classes.
+
         var name:String = clsName.substr(pack.length + 1);
         if (importList.exists(name))
         {

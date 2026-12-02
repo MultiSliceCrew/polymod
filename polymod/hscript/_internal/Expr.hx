@@ -77,6 +77,7 @@ enum Expr
   EMeta(name:String, args:Array<Expr>, e:Expr);
   ECheckType(e:Expr, t:CType);
   EForGen(it:Expr, e:Expr);
+  EEReg(r:String, opt:String);
 }
 
 typedef Argument =
@@ -193,6 +194,8 @@ enum Error
   EInvalidVariableAccessor(access:String);
   EInvalidStaticLocalInit(name:String, reason:String);
   EInvalidConstructorCall(clsName:String);
+  EUnexpectedKeyword(keyword:String, type:String);
+  EInvalidTypeName(type:String);
   // Fallback error type.
   ECustom(msg:String);
 }
