@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `Interp.maxLoopSeconds` (and `Interp.defaultMaxLoopSeconds`) stops loops that run for longer than the given time.
 - `polymod.hscript.ScriptEvents`, an event bus shared by every script and the game: `on`, `once`, `off`, `offOwner`, `emit` (returns `false` when a listener returned `false`), `collect`, `has`, `count`, `list` and `clear`. Listeners run by priority, and errors in one listener do not stop the others. The bus is cleared with `Polymod.clearScripts()`.
 ## Fixed
+- `throw` keeps the thrown value instead of turning it into a string.
+- Typed catches only catch values of their type, and are tried in order like in Haxe. An error inside a catch block is no longer caught by the next catch. `catch (e)` without a type is supported.
 - Safe navigation now skips the whole chain like Haxe: `a?.b.c`, `a?.b().c` and `a?.b[0]` return `null` when `a` is `null` instead of failing on the next field. The left side is only evaluated once when assigning with `a?.b = value`.
 ## Changed
 - Merged the latest FunkinCrew/polymod changes.

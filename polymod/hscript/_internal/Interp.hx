@@ -2624,7 +2624,7 @@ class Interp
       case EThrow(e):
         // If there is a try/catch block, the error will be caught.
         // If there is no try/catch block, the error will be reported.
-        error(EScriptThrow('${expr(e)}'));
+        error(EScriptThrow(expr(e)));
 
       case ETry(e, catches):
         // Resolve a try/catch block.
@@ -6145,6 +6145,47 @@ class Interp
     return funcArgs;
   }
 
+  function catchMatches(value:Dynamic, t:Null<CType>, at:Expr):Bool
+  {
+    if (t == null) return true;
+    var path:Array<String> = switch (t)
+    {
+      case CTPath(path, _): path;
+      case CTParent(inner): return catchMatches(value, inner, at);
+      default: return true;
+    }
+    var name:String = path.join('.');
+    switch (name)
+    {
+      case 'Dynamic', 'Any', 'haxe.Exception', 'Exception':
+        return true;
+      case 'Int':
+        return Std.isOfType(value, Int);
+      case 'Float':
+        return Std.isOfType(value, Float);
+      case 'String':
+        return Std.isOfType(value, String);
+      case 'Bool':
+        return Std.isOfType(value, Bool);
+      default:
+    }
+    var typeExpr:Expr = Tools.mk(EIdent(path[0]), at);
+    for (i in 1...path.length)
+      typeExpr = Tools.mk(EField(typeExpr, path[i]), at);
+    var resolved:Dynamic = null;
+    try
+    {
+      resolved = expr(typeExpr);
+    }
+    catch (e:Dynamic)
+    {
+      resolved = Type.resolveClass(name);
+      if (resolved == null) resolved = Type.resolveEnum(name);
+    }
+    if (resolved == null) return true;
+    return PolymodScriptClass.isOfType(value, resolved);
+  }
+
   function handleCatch(error:Dynamic, catches:Array<{name:String, t:Null<CType>, e:Expr}>, oldDeclared:Int, oldTry:Bool):Dynamic
   {
     var err = error;
@@ -6155,9 +6196,36 @@ class Interp
       #end
     }
 
+    var thrownValue:Dynamic = err;
+    if (error is Expr.Error)
+    {
+      thrownValue = switch (cast (err : EnumValue))
+      {
+        case EScriptThrow(errValue): errValue;
+        default: error;
+      }
+    }
+
+    var selected:Int = -1;
+    for (i in 0...catches.length)
+    {
+      if (catchMatches(thrownValue, catches[i].t, catches[i].e))
+      {
+        selected = i;
+        break;
+      }
+    }
+
+    if (selected < 0)
+    {
+      inTry = oldTry;
+      restore(oldDeclared);
+      throw error;
+    }
+
     try
     {
-      var catchExpr = catches.shift();
+      var catchExpr = catches[selected];
       var n:String = catchExpr.name;
 
       // restore vars
@@ -6197,17 +6265,8 @@ class Interp
     }
     catch (e:Dynamic)
     {
-      // We recursively call the function again so multiple catch functions can be called.
-      if (catches.length > 0)
-      {
-        return handleCatch(e, catches, oldDeclared, oldTry);
-      }
-      else
-      {
-        // Throw the original error.
-        inTry = oldTry;
-        throw e;
-      }
+      inTry = oldTry;
+      throw e;
     }
   }
 

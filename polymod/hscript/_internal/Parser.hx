@@ -984,9 +984,8 @@ class Parser
         {
           ensure(TPOpen);
           var vname = getIdent();
-          ensure(TDoubleDot);
           var t = null;
-          t = parseType() ?? null;
+          if (maybe(TDoubleDot)) t = parseType() ?? null;
           ensure(TPClose);
 
           var ec = parseExpr();
