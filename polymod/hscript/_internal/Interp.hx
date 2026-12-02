@@ -1932,9 +1932,92 @@ class Interp
 
   public var maxLoopIterations:Int = defaultMaxLoopIterations;
 
-  inline function checkLoopLimit(count:Int):Void
+  public static var defaultMaxLoopSeconds:Float = 0;
+
+  public var maxLoopSeconds:Float = defaultMaxLoopSeconds;
+
+  inline function loopStart():Float
+  {
+    return maxLoopSeconds > 0 ? haxe.Timer.stamp() : 0;
+  }
+
+  inline function checkLoopLimit(count:Int, start:Float = 0):Void
   {
     if (maxLoopIterations > 0 && count > maxLoopIterations) error(ECustom('Loop stopped after $maxLoopIterations iterations'));
+    if (maxLoopSeconds > 0 && count & 255 == 0 && haxe.Timer.stamp() - start > maxLoopSeconds) error(ECustom('Loop stopped after running for $maxLoopSeconds seconds'));
+  }
+
+  public static var maxCallDepth:Int = 0;
+
+  public static var lastErrorStack:Null<String> = null;
+
+  public static var profiling:Bool = false;
+
+  static var profileData:Map<String, ScriptProfileEntry> = [];
+
+  static var scriptStack:Array<String> = [];
+
+  public static function getScriptStack():Array<String>
+  {
+    return scriptStack.copy();
+  }
+
+  public static function formatScriptStack():String
+  {
+    var result:String = '';
+    var index:Int = scriptStack.length;
+    while (index-- > 0) result += '  at ' + scriptStack[index] + '\n';
+    return result;
+  }
+
+  public static function getProfile():Array<ScriptProfileEntry>
+  {
+    var result:Array<ScriptProfileEntry> = [for (entry in profileData) entry];
+    result.sort((a, b) -> a.totalTime > b.totalTime ? -1 : (a.totalTime < b.totalTime ? 1 : 0));
+    return result;
+  }
+
+  public static function resetProfile():Void
+  {
+    profileData = [];
+  }
+
+  public static function formatProfile(limit:Int = 20):String
+  {
+    var result:String = '';
+    var entries:Array<ScriptProfileEntry> = getProfile();
+    for (i in 0...Std.int(Math.min(limit, entries.length)))
+    {
+      var entry:ScriptProfileEntry = entries[i];
+      result += '${entry.name}: ${entry.calls} calls, ${Math.round(entry.totalTime * 100000) / 100} ms total, ${Math.round(entry.maxTime * 100000) / 100} ms max\n';
+    }
+    return result;
+  }
+
+  function scriptFunctionName(fnName:String):String
+  {
+    var decl:Null<ClassDecl> = getClassDecl();
+    if (decl == null) return fnName ?? '(anonymous)';
+    var pkg:String = decl.pkg != null && decl.pkg.length > 0 ? decl.pkg.join('.') + '.' : '';
+    return pkg + decl.name + '.' + (fnName ?? '(anonymous)');
+  }
+
+  function recordProfile(name:String, time:Float):Void
+  {
+    var entry:Null<ScriptProfileEntry> = profileData.get(name);
+    if (entry == null)
+    {
+      entry = {
+        name: name,
+        calls: 0,
+        totalTime: 0,
+        maxTime: 0
+      };
+      profileData.set(name, entry);
+    }
+    entry.calls++;
+    entry.totalTime += time;
+    if (time > entry.maxTime) entry.maxTime = time;
   }
 
   public function reportScriptError(err:Expr.Error, ?className:String, ?functionName:String):Void
@@ -1942,6 +2025,7 @@ class Interp
     if (onError != null)
     {
       onError(err, className, functionName);
+      lastErrorStack = null;
       return;
     }
     PolymodScriptClass.reportError(err, className, functionName);
@@ -1987,23 +2071,35 @@ class Interp
     var oldDeclared = this.declared;
     var oldCurrentFunction = this.currentFunction;
 
+    var stackName:String = scriptFunctionName(fnName);
+    if (maxCallDepth > 0 && scriptStack.length >= maxCallDepth)
+    {
+      error(ECustom('Call depth limit of $maxCallDepth reached while calling $stackName (infinite recursion?)'));
+    }
+
     this.locals = [];
     this.declared = [];
     this.depth++;
     this.currentFunction = fnName;
-
-    setFunctionValues(fn, args, fnName, false);
+    if (scriptStack.length == 0) lastErrorStack = null;
+    scriptStack.push(stackName);
+    var startTime:Float = profiling ? haxe.Timer.stamp() : 0;
 
     var result:Null<Dynamic> = null;
     var exception:Null<Dynamic> = null;
     try
     {
+      setFunctionValues(fn, args, fnName, false);
       result = exprReturn(fn.expr);
     }
     catch (err:Dynamic)
     {
       exception = err;
     }
+
+    if (profiling) recordProfile(stackName, haxe.Timer.stamp() - startTime);
+    if (exception != null && lastErrorStack == null) lastErrorStack = formatScriptStack();
+    scriptStack.pop();
 
     this.depth = oldDepth;
     this.locals = oldLocals;
@@ -3868,9 +3964,10 @@ class Interp
   {
     var old = declared.length;
     var count:Int = 0;
+    var start:Float = loopStart();
     do
     {
-      checkLoopLimit(++count);
+      checkLoopLimit(++count, start);
       if (!loopRun(bodyFn)) break;
     } while (isTrue(expr(econd)));
     restore(old);
@@ -3880,9 +3977,10 @@ class Interp
   {
     var old = declared.length;
     var count:Int = 0;
+    var start:Float = loopStart();
     while (isTrue(expr(econd)))
     {
-      checkLoopLimit(++count);
+      checkLoopLimit(++count, start);
       if (!loopRun(bodyFn)) break;
     }
     restore(old);
@@ -3943,9 +4041,10 @@ class Interp
     });
     var it = makeIterator(expr(it));
     var count:Int = 0;
+    var start:Float = loopStart();
     while (it.hasNext())
     {
-      checkLoopLimit(++count);
+      checkLoopLimit(++count, start);
       locals.set(n, {
         r: it.next()
       });
@@ -3967,9 +4066,10 @@ class Interp
     });
     var it = makeKeyValueIterator(expr(it));
     var count:Int = 0;
+    var start:Float = loopStart();
     while (it.hasNext())
     {
-      checkLoopLimit(++count);
+      checkLoopLimit(++count, start);
       var v = it.next();
       locals.set(vk, {
         r: v.key
@@ -6411,4 +6511,12 @@ private class ArrayIterator<T>
   {
     return a[pos++];
   }
+}
+
+typedef ScriptProfileEntry =
+{
+  var name:String;
+  var calls:Int;
+  var totalTime:Float;
+  var maxTime:Float;
 }

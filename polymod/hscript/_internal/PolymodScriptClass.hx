@@ -1221,6 +1221,10 @@ class PolymodScriptClass
     className ??= '???';
     fnName ??= '(anonymous)';
 
+    var stack:Null<String> = Interp.lastErrorStack;
+    Interp.lastErrorStack = null;
+    if (stack != null && stack.length > 0) message += '\nScript stack:\n' + stack;
+
     Polymod.error(SCRIPT_RUNTIME_EXCEPTION, 'Error while executing function ${className}.${fnName}()#${errLine}: ' + '\n' + message, SCRIPT_RUNTIME);
   }
 

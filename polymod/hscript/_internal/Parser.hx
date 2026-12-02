@@ -1233,17 +1233,27 @@ class Parser
       case TQuestionDot:
         var field:String = getIdent();
         var tmp:String = "__sn_" + (uid++);
-        var t:Token = token();
-        var ternaryRhs:ExprDef = switch (t)
+        var chain:Expr = mk(EField(mk(EIdent(tmp), pmin(e1), pmax(e1)), field), pmin(e1));
+        var ternaryRhs:Null<ExprDef> = null;
+        while (ternaryRhs == null)
         {
-          case TOp(op) if (opRightAssoc.exists(op)):
-            EBinop(op, mk(EField(e1, field), pmin(e1), pmax(e1)), parseExpr());
-          case TPOpen:
-            ECall(mk(EField(mk(EIdent(tmp), pmin(e1), pmax(e1)), field), pmin(e1)), parseExprList(TPClose));
-          default:
-            // Token shouldn't be consumed in this case
-            push(t);
-            EField(mk(EIdent(tmp), pmin(e1), pmax(e1)), field);
+          var t:Token = token();
+          switch (t)
+          {
+            case TOp(op) if (opRightAssoc.exists(op)):
+              ternaryRhs = EBinop(op, chain, parseExpr());
+            case TPOpen:
+              chain = mk(ECall(chain, parseExprList(TPClose)), pmin(e1));
+            case TBkOpen:
+              var index:Expr = parseExpr();
+              ensure(TBkClose);
+              chain = mk(EArray(chain, index), pmin(e1));
+            case TDot:
+              chain = mk(EField(chain, getIdent()), pmin(e1));
+            default:
+              push(t);
+              ternaryRhs = Tools.expr(chain);
+          }
         }
 
         var e:Expr = mk(EBlock([

@@ -939,6 +939,7 @@ class Polymod
     polymod.hscript._internal.PolymodTyperEx.clearAllModules();
     #end
     polymod.hscript.ScriptRunner.clearScripts();
+    polymod.hscript.ScriptEvents.clear();
   }
 
   static function prepareRegisterScriptedClasses():Void
