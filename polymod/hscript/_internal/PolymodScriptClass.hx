@@ -1270,6 +1270,7 @@ class PolymodScriptClass
     Interp.lastErrorStack = null;
     if (stack != null && stack.length > 0) message += '\nScript stack:\n' + stack;
 
+    polymod.hscript.ScriptErrors.add(className, fnName, errLine, message);
     Polymod.error(SCRIPT_RUNTIME_EXCEPTION, 'Error while executing function ${className}.${fnName}()#${errLine}: ' + '\n' + message, SCRIPT_RUNTIME);
   }
 
@@ -1281,6 +1282,7 @@ class PolymodScriptClass
     if (fn != null)
     {
       var r:Dynamic = null;
+      final profileStart:Float = polymod.hscript.ScriptProfiler.enabled ? polymod.hscript.ScriptProfiler.now() : 0;
       try
       {
         if (fn.isdynamic && _interp.functions.exists(fnName))
@@ -1303,6 +1305,7 @@ class PolymodScriptClass
       {
         var callStack:String = polymod.util.Util.fetchCallStack();
 
+        polymod.hscript.ScriptErrors.add(fullyQualifiedName, fnName, null, Std.string(error));
         Polymod.error(
           SCRIPT_RUNTIME_EXCEPTION,
           'An uncaught exception was thrown while calling scripted instance function "$fullyQualifiedName#$fnName()":\n$error\n$callStack',
@@ -1311,6 +1314,7 @@ class PolymodScriptClass
         return null;
       }
 
+      if (polymod.hscript.ScriptProfiler.enabled) polymod.hscript.ScriptProfiler.record(fullyQualifiedName, fnName, profileStart);
       return r;
     }
     else
