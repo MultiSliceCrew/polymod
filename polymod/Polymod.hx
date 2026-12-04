@@ -2256,6 +2256,8 @@ enum abstract PolymodErrorCode(String) from String to String
    */
   public var SCRIPT_PARSE_FAILED:String = 'script_parse_failed';
 
+  public var SCRIPT_CLASS_FIELD_SHADOWED:String = 'script_class_field_shadowed';
+
   public var SCRIPT_PREHEAT_WARNING:String = 'script_preheat_warning';
   public var SCRIPT_PREHEAT_ERROR:String = 'script_preheat_error';
   public var SCRIPT_PREHEAT_DONE:String = 'script_preheat_done';

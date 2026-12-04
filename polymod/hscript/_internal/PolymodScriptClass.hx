@@ -1159,6 +1159,8 @@ class PolymodScriptClass
     }
   }
 
+  public static var allowFieldShadowing:Bool = false;
+
   private function validateClassFields():Void
   {
     if (superClass == null) return;
@@ -1169,6 +1171,11 @@ class PolymodScriptClass
         case KVar(v):
           if (superHasField(f.name))
           {
+            if (allowFieldShadowing)
+            {
+              Polymod.warning(SCRIPT_CLASS_FIELD_SHADOWED, 'Script class "${Util.getFullClassName(_c)}" redefines "${f.name}" from its superclass, the script will use its own value.');
+              continue;
+            }
             // Throw an error if the script class has an instance field with the same name as one from the super class.
             throw 'Redefinition of variable "${f.name}" from superclass not allowed.';
           }
@@ -1178,6 +1185,11 @@ class PolymodScriptClass
 
           if (superHasField(f.name) && func == null)
           {
+            if (allowFieldShadowing)
+            {
+              Polymod.warning(SCRIPT_CLASS_FIELD_SHADOWED, 'Script class "${Util.getFullClassName(_c)}" redefines "${f.name}" from its superclass, the script will use its own function.');
+              continue;
+            }
             // Throw an error if a function redefines a superclass variable.
             throw 'Redefinition of variable "${f.name}" from superclass not allowed.';
           }
