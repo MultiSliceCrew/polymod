@@ -22,6 +22,10 @@ class ModLayout
   public static var extraMarkers:Array<String> = [];
   public static var junkEntries:Array<String> = ['__MACOSX', '.DS_Store', 'Thumbs.db', 'desktop.ini'];
   public static var maxDepth:Int = 4;
+  public static var contentFolders:Array<String> = [
+    'data', 'images', 'songs', 'music', 'sounds', 'scripts', 'shared', 'weeks', 'characters', 'stages', 'fonts', 'videos', 'shaders', 'notetypes',
+    'custom_events', 'custom_notetypes', 'preload', 'assets', 'mods'
+  ];
 
   public static function markers():Array<String>
   {
@@ -69,7 +73,7 @@ class ModLayout
       final list:Array<String> = entries(current);
       if (list.length != 1) return current;
       final next:String = Path.join([current, list[0]]);
-      if (!FileSystem.isDirectory(next)) return current;
+      if (!FileSystem.isDirectory(next) || contentFolders.contains(list[0].toLowerCase())) return current;
       current = next;
     }
     return current;
