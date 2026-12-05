@@ -67,15 +67,52 @@ class ModTextures
   static function writeManifest(dir:String, entries:Map<String, ModTextureEntry>, maxSize:Int):Void
   {
     var path:String = Path.join([dir, MANIFEST]);
-    if (!entries.keys().hasNext())
-    {
-      if (FileSystem.exists(path)) FileSystem.deleteFile(path);
-      return;
-    }
     var data:Dynamic = {};
     for (key => entry in entries)
       Reflect.setField(data, key, entry);
-    File.saveContent(path, Json.stringify({version: VERSION, maxSize: maxSize, entries: data}, null, '  '));
+    try
+    {
+      File.saveContent(path, Json.stringify({
+        version: VERSION,
+        maxSize: maxSize,
+        signature: signature(dir),
+        entries: data
+      }, null, '  '));
+    }
+    catch (_:Dynamic) {}
+  }
+
+  public static function signature(dir:String):String
+  {
+    var parts:Array<String> = [];
+    for (relative in imageFiles(dir))
+    {
+      try
+      {
+        var stat = FileSystem.stat(Path.join([dir, relative]));
+        parts.push('$relative:${stat.size}:${stat.mtime.getTime()}');
+      }
+      catch (_:Dynamic)
+      {
+        parts.push(relative);
+      }
+    }
+    return haxe.crypto.Md5.encode(parts.join('|'));
+  }
+
+  public static function isUpToDate(dir:String, maxSize:Int):Bool
+  {
+    var path:String = Path.join([dir, MANIFEST]);
+    if (!FileSystem.exists(path)) return false;
+    try
+    {
+      var data:Dynamic = Json.parse(File.getContent(path));
+      return data.version == VERSION && data.maxSize == maxSize && data.signature == signature(dir);
+    }
+    catch (_:Dynamic)
+    {
+      return false;
+    }
   }
 
   public static function needsWork(dir:String, maxSize:Int):Bool
@@ -211,7 +248,7 @@ class ModTextures
       manifest.remove(relative);
       restored++;
     }
-    writeManifest(dir, manifest, 0);
+    writeManifest(dir, manifest, -1);
     if (registered.exists(normalize(dir))) register(dir);
     return restored;
   }
