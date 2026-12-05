@@ -342,7 +342,11 @@ abstract class BaseFileSystem implements IFileSystem
 
       var metaFile:String = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
 
-      if (!exists(metaFile))
+      if (!exists(metaFile) && PolymodConfig.metadataOptional && looksLikeMod(modPath))
+      {
+        meta = ModMetadata.generate(dirName);
+      }
+      else if (!exists(metaFile))
       {
         Polymod.warning(MOD_MISSING_METADATA, 'Could not find mod metadata file: $metaFile', origin);
         return null;
@@ -441,6 +445,15 @@ abstract class BaseFileSystem implements IFileSystem
     var modPath:String = Util.pathJoin(modRoot, dirName);
     if (!isDirectory(modPath)) return false;
     var metaFile:String = Util.pathJoin(modPath, PolymodConfig.modMetadataFile);
-    return exists(metaFile);
+    return exists(metaFile) || (PolymodConfig.metadataOptional && looksLikeMod(modPath));
+  }
+
+  public function looksLikeMod(modPath:String):Bool
+  {
+    for (folder in PolymodConfig.metadataContentFolders)
+      if (isDirectory(Util.pathJoin(modPath, folder))) return true;
+    for (icon in PolymodConfig.modIconFile)
+      if (exists(Util.pathJoin(modPath, icon))) return true;
+    return false;
   }
 }

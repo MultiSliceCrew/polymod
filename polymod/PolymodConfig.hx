@@ -207,6 +207,19 @@ class PolymodConfig
    *
    * @default `_polymod_meta.json`
    */
+  public static var lenientVersions:Bool = true;
+
+  public static var defaultApiVersion:String = '0.0.0';
+
+  public static var defaultModVersion:String = '1.0.0';
+
+  public static var metadataOptional:Bool = false;
+
+  public static var metadataContentFolders:Array<String> = [
+    'data', 'images', 'songs', 'music', 'sounds', 'scripts', 'shared', 'weeks', 'characters', 'stages', 'fonts', 'videos', 'shaders', 'notetypes',
+    'custom_events', 'custom_notetypes', 'preload'
+  ];
+
   public static var modMetadataFile(get, default):String;
 
   static function get_modMetadataFile():String

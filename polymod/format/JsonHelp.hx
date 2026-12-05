@@ -71,7 +71,7 @@ class JsonHelp
       {
         var fieldVal:Null<String> = Reflect.field(val, field);
         if (fieldVal == null || StringTools.trim(fieldVal) == '') fieldVal = '*';
-        map.set(field, VersionRule.stringToVersionRule(fieldVal));
+        map.set(field, polymod.PolymodConfig.lenientVersions ? polymod.util.VersionUtil.coerceRule(fieldVal) : VersionRule.stringToVersionRule(fieldVal));
       }
     }
     return map;

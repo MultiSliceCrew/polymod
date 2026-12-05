@@ -1805,7 +1805,7 @@ class ModMetadata
     var json = null;
     try
     {
-      json = haxe.Json.parse(str);
+      json = PolymodConfig.lenientVersions ? polymod.format.JsonTolerant.parse(str) : haxe.Json.parse(str);
     }
     catch (msg:Dynamic)
     {
@@ -1822,6 +1822,12 @@ class ModMetadata
     m.homepage = JsonHelp.str(json, 'homepage');
     var apiVersionStr = JsonHelp.str(json, 'api_version');
     var modVersionStr = JsonHelp.str(json, 'mod_version');
+    if (PolymodConfig.lenientVersions)
+    {
+      apiVersionStr = VersionUtil.coerce(Reflect.field(json, 'api_version'), PolymodConfig.defaultApiVersion);
+      modVersionStr = VersionUtil.coerce(Reflect.field(json, 'mod_version'), PolymodConfig.defaultModVersion);
+      if (m.title == '' && Reflect.hasField(json, 'name')) m.title = Std.string(Reflect.field(json, 'name'));
+    }
     try
     {
       m.apiVersion = apiVersionStr;
@@ -1855,6 +1861,24 @@ class ModMetadata
       return null;
     }
 
+    return m;
+  }
+
+  public static function generate(dirName:String):ModMetadata
+  {
+    var m = new ModMetadata();
+    m.id = dirName;
+    m.title = dirName;
+    m.description = '';
+    m.contributors = [];
+    m.homepage = '';
+    m.apiVersion = PolymodConfig.defaultApiVersion;
+    m.modVersion = PolymodConfig.defaultModVersion;
+    m.license = '';
+    m.metadata = new Map<String, String>();
+    m.metadata.set('generated', 'true');
+    m.dependencies = new Map<String, VersionRule>();
+    m.optionalDependencies = new Map<String, VersionRule>();
     return m;
   }
 
