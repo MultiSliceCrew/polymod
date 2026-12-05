@@ -260,6 +260,70 @@ class PolymodAssetLibrary
    * @param modText The base value of the text.
    * @return The merged and appended text.
    */
+  /**
+   * Finds a modded image under one of `PolymodConfig.imageAliases` when the exact ID is missing.
+   */
+  public function resolveImageAlias(id:String):Null<String>
+  {
+    if (checkExists(id)) return id;
+    final extension = haxe.io.Path.extension(id).toLowerCase();
+    if (PolymodConfig.imageAliases.length == 0 || !PolymodConfig.imageAliases.contains(extension)) return null;
+    final stem = haxe.io.Path.withoutExtension(id);
+    for (alias in PolymodConfig.imageAliases)
+    {
+      if (alias == extension) continue;
+      final candidate = '$stem.$alias';
+      if (checkExists(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  public function hasImageAppends(id:String):Bool
+  {
+    if (!PolymodConfig.appendImages) return false;
+    for (modId in modIds)
+      if (fileSystem.exists(Util.pathAppend(id, fileSystem.scanModDirectoriesForId(modId)))) return true;
+    return false;
+  }
+
+  #if lime
+  /**
+   * Draws every enabled mod's `_append` copy of an image over `image`, in load order.
+   */
+  public function appendImages(id:String, image:lime.graphics.Image):lime.graphics.Image
+  {
+    if (image == null || !PolymodConfig.appendImages) return image;
+    var result = image;
+    final stripped = Util.stripPrefix(id);
+    for (modId in modIds)
+    {
+      final modDir = fileSystem.scanModDirectoriesForId(modId);
+      if (!fileSystem.exists(Util.pathAppend(id, modDir))) continue;
+      final bytes = fileSystem.getFileBytes(Util.pathAppend(id, modDir));
+      if (bytes == null) continue;
+      final top = lime.graphics.Image.fromBytes(bytes);
+      if (top == null) continue;
+
+      var x = 0;
+      var y = 0;
+      var replace = false;
+      final settingsPath = Util.pathAppend(stripped + '.json', modDir);
+      if (fileSystem.exists(settingsPath))
+      {
+        final settings:Dynamic = polymod.format.JsonTolerant.tryParse(fileSystem.getFileContent(settingsPath));
+        if (settings != null)
+        {
+          x = Std.int(Reflect.field(settings, 'x') ?? 0);
+          y = Std.int(Reflect.field(settings, 'y') ?? 0);
+          replace = Reflect.field(settings, 'replace') == true;
+        }
+      }
+      result = polymod.util.ImageCompose.overlay(result, top, x, y, replace);
+    }
+    return result;
+  }
+  #end
+
   public function mergeAndAppendText(id:String, modText:String):String
   {
     var cacheKey = PolymodConfig.mergeFolder + id;

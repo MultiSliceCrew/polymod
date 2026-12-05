@@ -156,6 +156,16 @@ class PolymodConfig
    *
    * @default `_append`
    */
+  /**
+   * Extensions an image request may also be served from, in order. When a mod has `foo.jpg` and the game asks for `foo.png`, the mod's file is used.
+   */
+  public static var imageAliases:Array<String> = [];
+
+  /**
+   * When true, images in the `_append` folder are drawn over the base image. A `<image>.json` file next to the overlay can set `x`, `y` and `replace`.
+   */
+  public static var appendImages:Bool = true;
+
   public static var appendFolder(get, default):String;
 
   static function get_appendFolder():String

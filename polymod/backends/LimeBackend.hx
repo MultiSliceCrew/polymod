@@ -598,6 +598,10 @@ class LimeModLibrary extends LimeAssetLibrary
       // Found a modded asset.
       return true;
     }
+    else if (assetType == 'IMAGE' && p.resolveImageAlias(symbol.modId) != null)
+    {
+      return true;
+    }
     else if ((fallback != null))
     {
       // Check the base asset.
@@ -616,6 +620,10 @@ class LimeModLibrary extends LimeAssetLibrary
     if (p.check(symbol.modId, assetType))
     {
       // Found a modded asset.
+      return true;
+    }
+    else if (assetType == IMAGE && p.resolveImageAlias(symbol.modId) != null)
+    {
       return true;
     }
     else if ((fallback != null))
@@ -752,7 +760,35 @@ class LimeModLibrary extends LimeAssetLibrary
 
   public override function getImage(id:String):Null<Image>
   {
+    var image = getImageUnappended(id);
+    #if !html5
+    if (image != null && p.hasImageAppends(new IdAndLibrary(id, this).modId))
+    {
+      image = p.appendImages(new IdAndLibrary(id, this).modId, image);
+    }
+    #end
+    return image;
+  }
+
+  function getImageUnappended(id:String):Null<Image>
+  {
     var symbol = new IdAndLibrary(id, this);
+    #if !html5
+    if (!p.check(symbol.modId))
+    {
+      var alias = p.resolveImageAlias(symbol.modId);
+      if (alias != null && alias != symbol.modId)
+      {
+        var aliased = Image.fromFile(p.file(alias));
+        if (aliased == null)
+        {
+          var aliasBytes = p.fileSystem.getFileBytes(p.file(alias));
+          if (aliasBytes != null) aliased = Image.fromBytes(aliasBytes);
+        }
+        if (aliased != null) return aliased;
+      }
+    }
+    #end
     if (p.check(symbol.modId))
     {
       #if html5

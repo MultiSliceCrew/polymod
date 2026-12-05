@@ -294,7 +294,7 @@ class Util
     return appendPrefix(pathSpecial(id, PolymodConfig.mergeFolder, modDir), withTrailingSlash(Path.normalize(Polymod.modRoot)));
   }
 
-  private static inline function pathAppend(id:String, modDir:String = ''):String
+  public static inline function pathAppend(id:String, modDir:String = ''):String
   {
     return appendPrefix(pathSpecial(id, PolymodConfig.appendFolder, modDir), withTrailingSlash(Path.normalize(Polymod.modRoot)));
   }
