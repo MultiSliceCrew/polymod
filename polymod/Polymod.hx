@@ -785,6 +785,10 @@ class Polymod
     results = results.concat(PolymodConfig.modIgnoreFiles);
     results = results.concat(PolymodConfig.modIconFile);
     results.push(PolymodConfig.modMetadataFile);
+    #if (sys && lime)
+    results.push(polymod.mods.ModTextures.MANIFEST);
+    results.push(polymod.mods.ModTextures.ORIGINALS);
+    #end
 
     return results;
   }

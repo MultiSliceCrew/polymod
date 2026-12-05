@@ -140,7 +140,7 @@ class ModAssets
     if (depth > 32 || !FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return;
     for (entry in safeRead(dir))
     {
-      if (ModLayout.isJunk(entry)) continue;
+      if (ModLayout.isJunk(entry) || entry == '_polymod_originals') continue;
       var path:String = Path.join([dir, entry]);
       if (FileSystem.isDirectory(path))
       {
@@ -179,7 +179,7 @@ class ModAssets
     if (depth > 32 || !FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return;
     for (entry in safeRead(dir))
     {
-      if (ModLayout.isJunk(entry)) continue;
+      if (ModLayout.isJunk(entry) || entry == '_polymod_originals') continue;
       var path:String = Path.join([dir, entry]);
       if (FileSystem.isDirectory(path)) collectImages(path, result, depth + 1);
       else if (imageExtensions.contains(Path.extension(entry).toLowerCase()))
