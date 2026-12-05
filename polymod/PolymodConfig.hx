@@ -161,6 +161,13 @@ class PolymodConfig
    */
   public static var imageAliases:Array<String> = [];
 
+  #if lime
+  /**
+   * Decodes images Lime can not read, like BMP or TGA. Called with the file bytes and path when Lime returns nothing.
+   */
+  public static var imageDecoder:Null<(bytes:haxe.io.Bytes, path:String) -> Null<lime.graphics.Image>> = null;
+  #end
+
   /**
    * When true, images in the `_append` folder are drawn over the base image. A `<image>.json` file next to the overlay can set `x`, `y` and `replace`.
    */

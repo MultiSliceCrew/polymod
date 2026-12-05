@@ -770,6 +770,22 @@ class LimeModLibrary extends LimeAssetLibrary
     return image;
   }
 
+  function decodeModImage(path:String):Null<Image>
+  {
+    var image:Null<Image> = null;
+    var custom = PolymodConfig.imageDecoder != null && ~/\.(bmp|tga|qoi)$/i.match(path);
+    if (!custom)
+    {
+      image = Image.fromFile(path);
+      if (image != null) return image;
+    }
+    var bytes:Null<haxe.io.Bytes> = p.fileSystem.getFileBytes(path);
+    if (bytes == null) return null;
+    if (!custom) image = Image.fromBytes(bytes);
+    if (image == null && PolymodConfig.imageDecoder != null) image = PolymodConfig.imageDecoder(bytes, path);
+    return image;
+  }
+
   function getImageUnappended(id:String):Null<Image>
   {
     var symbol = new IdAndLibrary(id, this);
@@ -779,12 +795,7 @@ class LimeModLibrary extends LimeAssetLibrary
       var alias = p.resolveImageAlias(symbol.modId);
       if (alias != null && alias != symbol.modId)
       {
-        var aliased = Image.fromFile(p.file(alias));
-        if (aliased == null)
-        {
-          var aliasBytes = p.fileSystem.getFileBytes(p.file(alias));
-          if (aliasBytes != null) aliased = Image.fromBytes(aliasBytes);
-        }
+        var aliased = decodeModImage(p.file(alias));
         if (aliased != null) return aliased;
       }
     }
@@ -810,16 +821,7 @@ class LimeModLibrary extends LimeAssetLibrary
       #else
       // Other platforms don't have these issues with images,
       // and other file types can be loaded synchronously.
-      var image:Image = Image.fromFile(p.file(symbol.modId));
-
-      if (image == null)
-      {
-        var bytes:Null<haxe.io.Bytes> = p.fileSystem.getFileBytes(p.file(symbol.modId));
-        if (bytes == null) return null;
-        image = Image.fromBytes(bytes);
-      }
-
-      return image;
+      return decodeModImage(p.file(symbol.modId));
       #end
     }
     else if ((fallback != null))

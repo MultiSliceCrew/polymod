@@ -301,7 +301,8 @@ class PolymodAssetLibrary
       if (!fileSystem.exists(Util.pathAppend(id, modDir))) continue;
       final bytes = fileSystem.getFileBytes(Util.pathAppend(id, modDir));
       if (bytes == null) continue;
-      final top = lime.graphics.Image.fromBytes(bytes);
+      var top = lime.graphics.Image.fromBytes(bytes);
+      if (top == null && PolymodConfig.imageDecoder != null) top = PolymodConfig.imageDecoder(bytes, Util.pathAppend(id, modDir));
       if (top == null) continue;
 
       var x = 0;
