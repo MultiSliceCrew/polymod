@@ -564,6 +564,11 @@ class JSONParseFormat implements BaseParseFormat
   public var format:TextFileFormat;
 
   /**
+   * When true, `_append` JSON files deep merge into the base file instead of replacing its top level keys.
+   */
+  public static var deepAppend:Bool = false;
+
+  /**
    * If replacer is given and is not null, it is used to retrieve the actual object to be encoded.
    * The replacer function takes two parameters, the key and the value being encoded.
    * Initial key value is an empty string.
@@ -584,14 +589,25 @@ class JSONParseFormat implements BaseParseFormat
 
   public function parse(str:String):JSONData
   {
-    var result = JSONData.parse(~/(\r|\n|\t)/g.replace(str, ''));
-    return result;
+    try
+    {
+      return JSONData.parse(~/(\r|\n|\t)/g.replace(str, ''));
+    }
+    catch (_:Dynamic)
+    {
+      return JSONData.parse(JsonTolerant.clean(str));
+    }
   }
 
   public function append(baseText:String, appendText:String, id:String):String
   {
     var baseJson:JSONData = parse(baseText);
     var appendJson:JSONData = parse(appendText);
+
+    if (deepAppend && JsonMerge.isObject(appendJson))
+    {
+      return print(JsonMerge.merge(baseJson, appendJson));
+    }
 
     var patchData = convertJSONToPatches(appendJson);
 
@@ -622,6 +638,11 @@ class JSONParseFormat implements BaseParseFormat
   {
     var baseJson:JSONData = parse(baseText);
     var mergeJson:JSONData = parse(mergeText);
+
+    if (JsonMerge.isObject(mergeJson))
+    {
+      return print(JsonMerge.merge(baseJson, mergeJson));
+    }
 
     var finalJson = JSONPatch.applyPatches(baseJson, mergeJson);
 

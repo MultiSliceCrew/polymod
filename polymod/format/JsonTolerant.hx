@@ -1,0 +1,184 @@
+package polymod.format;
+
+/**
+ * Reads JSON written by hand: comments, trailing commas, a BOM, single quoted strings
+ * and NaN or Infinity are accepted.
+ */
+class JsonTolerant
+{
+  public static function parse(text:String):Dynamic
+  {
+    if (text == null) return null;
+    try
+    {
+      return haxe.Json.parse(text);
+    }
+    catch (_:Dynamic)
+    {
+      return haxe.Json.parse(clean(text));
+    }
+  }
+
+  public static function tryParse(text:String):Null<Dynamic>
+  {
+    try
+    {
+      return parse(text);
+    }
+    catch (_:Dynamic)
+    {
+      return null;
+    }
+  }
+
+  public static function isValid(text:String):Bool
+  {
+    try
+    {
+      parse(text);
+      return true;
+    }
+    catch (_:Dynamic)
+    {
+      return false;
+    }
+  }
+
+  public static function clean(text:String):String
+  {
+    if (text == null) return '';
+    var input = text;
+    if (input.length > 0 && input.charCodeAt(0) == 0xFEFF) input = input.substr(1);
+
+    final out = new StringBuf();
+    final length = input.length;
+    var i = 0;
+    var pendingComma = false;
+
+    inline function flushComma(next:Int)
+    {
+      if (pendingComma)
+      {
+        if (next != '}'.code && next != ']'.code) out.addChar(','.code);
+        pendingComma = false;
+      }
+    }
+
+    while (i < length)
+    {
+      final c = input.charCodeAt(i);
+
+      if (c == '"'.code || c == "'".code)
+      {
+        flushComma(c);
+        final quote = c;
+        out.addChar('"'.code);
+        i++;
+        while (i < length)
+        {
+          final s = input.charCodeAt(i);
+          if (s == '\\'.code && i + 1 < length)
+          {
+            final next = input.charCodeAt(i + 1);
+            if (next == "'".code) out.addChar("'".code);
+            else
+            {
+              out.addChar(s);
+              out.addChar(next);
+            }
+            i += 2;
+            continue;
+          }
+          if (s == quote)
+          {
+            i++;
+            break;
+          }
+          if (s == '"'.code) out.add('\\"');
+          else if (s == '\n'.code) out.add('\\n');
+          else if (s == '\r'.code) out.add('\\r');
+          else if (s == '\t'.code) out.add('\\t');
+          else
+            out.addChar(s);
+          i++;
+        }
+        out.addChar('"'.code);
+        continue;
+      }
+
+      if (c == '/'.code && i + 1 < length)
+      {
+        final next = input.charCodeAt(i + 1);
+        if (next == '/'.code)
+        {
+          i += 2;
+          while (i < length && input.charCodeAt(i) != '\n'.code)
+            i++;
+          continue;
+        }
+        if (next == '*'.code)
+        {
+          i += 2;
+          while (i + 1 < length && !(input.charCodeAt(i) == '*'.code && input.charCodeAt(i + 1) == '/'.code))
+            i++;
+          i += 2;
+          continue;
+        }
+      }
+
+      if (c == ','.code)
+      {
+        if (pendingComma) out.addChar(','.code);
+        pendingComma = true;
+        i++;
+        continue;
+      }
+
+      if (c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code)
+      {
+        if (!pendingComma) out.addChar(c);
+        i++;
+        continue;
+      }
+
+      flushComma(c);
+
+      if (startsWord(input, i, 'NaN'))
+      {
+        out.add('null');
+        i += 3;
+        continue;
+      }
+      if (startsWord(input, i, '-Infinity'))
+      {
+        out.add('-1e308');
+        i += 9;
+        continue;
+      }
+      if (startsWord(input, i, 'Infinity'))
+      {
+        out.add('1e308');
+        i += 8;
+        continue;
+      }
+
+      out.addChar(c);
+      i++;
+    }
+
+    return out.toString();
+  }
+
+  static function startsWord(text:String, index:Int, word:String):Bool
+  {
+    if (text.substr(index, word.length) != word) return false;
+    if (index > 0 && isWordChar(text.charCodeAt(index - 1))) return false;
+    final end = index + word.length;
+    return end >= text.length || !isWordChar(text.charCodeAt(end));
+  }
+
+  static inline function isWordChar(c:Int):Bool
+  {
+    return (c >= 'a'.code && c <= 'z'.code) || (c >= 'A'.code && c <= 'Z'.code) || (c >= '0'.code && c <= '9'.code) || c == '_'.code;
+  }
+}
