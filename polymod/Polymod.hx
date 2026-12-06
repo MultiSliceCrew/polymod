@@ -923,6 +923,21 @@ class Polymod
     return DependencyUtil.validateDependencies(modMetadatas);
   }
 
+  public static function forgetFiles(changes:Array<polymod.mods.ModWatcher.ModChange>):Void
+  {
+    if (assetLibrary == null || changes == null || changes.length == 0) return;
+    var structural:Bool = false;
+    for (change in changes)
+      if (change.kind != polymod.mods.ModWatcher.ModChangeKind.CHANGED) structural = true;
+    assetLibrary.forget([for (change in changes) change.assetId], structural);
+  }
+
+  public static function watchLoadedMods(interval:Float = 1.0):Null<polymod.mods.ModWatcher>
+  {
+    if (assetLibrary == null) return null;
+    return new polymod.mods.ModWatcher(assetLibrary.modDirs, assetLibrary.modIds, interval);
+  }
+
   /**
    * Tells Polymod to force the current backend to clear any asset caches.
    */

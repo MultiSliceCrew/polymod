@@ -93,6 +93,27 @@ class TestModTools
     check(polymod.backends.PolymodAssetLibrary.scopeOf('assets/images/mail@@x/y.png') == null, 'marker must start a folder');
     check(polymod.backends.PolymodAssetLibrary.scoped(scopedId, 'other') == scopedId, 'no double scope');
 
+    final watchRoot = '/tmp/pmt/watch';
+    if (FileSystem.exists(watchRoot)) Sys.command('rm', ['-rf', watchRoot]);
+    write('$watchRoot/images/a.png', 'A');
+    write('$watchRoot/data/b.json', '{}');
+    write('$watchRoot/_polymod_textures.json', '{}');
+    final watcher = new polymod.mods.ModWatcher([watchRoot], ['watched']);
+    watcher.start(false);
+    check(watcher.files == 2, 'watcher ignores polymod files ${watcher.files}');
+    check(watcher.scanNow().length == 0, 'no changes at start');
+    Sys.sleep(1.1);
+    write('$watchRoot/images/a.png', 'AA');
+    write('$watchRoot/scripts/c.lua', 'x');
+    FileSystem.deleteFile('$watchRoot/data/b.json');
+    final found = watcher.scanNow();
+    found.sort((a, b) -> Reflect.compare(a.path, b.path));
+    check(found.length == 3, 'three changes ${found.length}');
+    check(found[0].path == 'data/b.json' && found[0].kind == polymod.mods.ModWatcher.ModChangeKind.REMOVED, 'removed file');
+    check(found[1].path == 'images/a.png' && found[1].kind == polymod.mods.ModWatcher.ModChangeKind.CHANGED && found[1].assetId == 'assets/images/a.png', 'changed file');
+    check(found[2].kind == polymod.mods.ModWatcher.ModChangeKind.ADDED && found[2].extension == 'lua' && found[2].modId == 'watched', 'added file');
+    check(watcher.scanNow().length == 0, 'changes reported once');
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }

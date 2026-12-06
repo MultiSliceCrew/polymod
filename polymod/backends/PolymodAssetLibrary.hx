@@ -253,6 +253,27 @@ class PolymodAssetLibrary
   }
   #end
 
+  public function forget(ids:Array<String>, structural:Bool = false):Void
+  {
+    for (id in ids)
+    {
+      var stripped:String = stripAssetsPrefix(unscope(id));
+      textCache.remove(id);
+      textCache.remove(prependAssetsPrefix(stripped));
+      textCache.remove(stripped);
+      for (dir in modDirs)
+        fileExistsCache.remove(Util.pathJoin(dir, stripped));
+      fileExistsCache.remove(stripped);
+    }
+    if (structural)
+    {
+      dirCache.clear();
+      ignoredFilesCache.clear();
+      assetTypeCache.clear();
+      allFilesCache = null;
+    }
+  }
+
   function clearCaches():Void
   {
     dirCache.clear();
