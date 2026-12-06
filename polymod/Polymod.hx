@@ -337,6 +337,9 @@ class Polymod
     {
       sortedModsToLoad = DependencyUtil.sortByDependencies(modsToLoad, params.skipDependencyErrors);
       sortedModsToLoad ??= [];
+      sortedModsToLoad = polymod.mods.ModLoadOrder.sort(sortedModsToLoad).mods;
+      for (pair in polymod.mods.ModLoadOrder.incompatiblePairs(sortedModsToLoad))
+        Polymod.warning(MOD_DEPENDENCY_UNMET, 'Mods "${pair.a}" and "${pair.b}" say they do not work together.', INIT);
     }
     else
     {
@@ -1756,6 +1759,14 @@ class ModMetadata
 
   public var isGlobal:Bool = false;
 
+  public var loadAfter:Array<String> = [];
+
+  public var loadBefore:Array<String> = [];
+
+  public var incompatible:Array<String> = [];
+
+  public var updateUrl:String = '';
+
   /**
    * A list of dependencies.
    * These other mods must be also be loaded in order for this mod to load,
@@ -1863,6 +1874,10 @@ class ModMetadata
     }
     Reflect.setField(json, 'metadata', meta);
     if (isGlobal) Reflect.setField(json, 'isGlobal', true);
+    if (loadAfter.length > 0) Reflect.setField(json, 'loadAfter', loadAfter);
+    if (loadBefore.length > 0) Reflect.setField(json, 'loadBefore', loadBefore);
+    if (incompatible.length > 0) Reflect.setField(json, 'incompatible', incompatible);
+    if (updateUrl.length > 0) Reflect.setField(json, 'updateUrl', updateUrl);
     return Json.stringify(json, null, '    ');
   }
 
@@ -1927,6 +1942,10 @@ class ModMetadata
     m.license = JsonHelp.str(json, 'license');
     m.metadata = JsonHelp.mapStr(json, 'metadata');
     m.isGlobal = Reflect.field(json, 'isGlobal') == true;
+    m.loadAfter = JsonHelp.arrStr(json, 'loadAfter', []) ?? [];
+    m.loadBefore = JsonHelp.arrStr(json, 'loadBefore', []) ?? [];
+    m.incompatible = JsonHelp.arrStr(json, 'incompatible', []) ?? [];
+    m.updateUrl = JsonHelp.str(json, 'updateUrl');
 
     try
     {

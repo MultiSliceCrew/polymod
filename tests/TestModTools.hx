@@ -114,6 +114,35 @@ class TestModTools
     check(found[2].kind == polymod.mods.ModWatcher.ModChangeKind.ADDED && found[2].extension == 'lua' && found[2].modId == 'watched', 'added file');
     check(watcher.scanNow().length == 0, 'changes reported once');
 
+    function meta(id:String, ?deps:Array<String>, ?after:Array<String>, ?before:Array<String>, ?incompatible:Array<String>):polymod.Polymod.ModMetadata
+    {
+      final m = polymod.Polymod.ModMetadata.generate(id);
+      if (deps != null) for (dep in deps) m.dependencies.set(dep, '*');
+      m.loadAfter = after ?? [];
+      m.loadBefore = before ?? [];
+      m.incompatible = incompatible ?? [];
+      return m;
+    }
+    final lib = meta('lib');
+    final skin = meta('skin', null, ['week']);
+    final week = meta('week', ['lib']);
+    final early = meta('early', null, null, ['lib']);
+    final sorted = polymod.mods.ModLoadOrder.sort([skin, week, lib, early]);
+    final names = [for (m in sorted.mods) m.id].join(',');
+    check(names == 'early,lib,week,skin', 'load order $names');
+    check(sorted.moved && sorted.cycles.length == 0, 'order moved without cycles');
+    final stable = polymod.mods.ModLoadOrder.sort([lib, week]);
+    check(!stable.moved, 'sorted list stays the same');
+    final loopA = meta('a', null, ['b']);
+    final loopB = meta('b', null, ['a']);
+    check(polymod.mods.ModLoadOrder.sort([loopA, loopB]).cycles.length == 1, 'cycle found');
+    final bad = meta('bad', ['lib', 'gone'], null, null, ['week']);
+    final report = polymod.mods.ModLoadOrder.analyze([bad, week], [bad, week, lib]);
+    check(report.missing.length == 3 && report.toEnable.join(',') == 'lib', 'missing dependencies ${report.missing.length} ${report.toEnable}');
+    check(report.incompatible.length == 1 && polymod.mods.ModLoadOrder.hasProblems(report), 'incompatible pair');
+    check(polymod.mods.ModLoadOrder.summary(report).indexOf('turned off') >= 0, 'summary mentions disabled dependency');
+    check(polymod.mods.ModLoadOrder.sortIds(['skin', 'week', 'unknown'], [skin, week]).join(',') == 'week,skin,unknown', 'sort ids');
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }
