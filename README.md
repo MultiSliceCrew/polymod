@@ -133,3 +133,9 @@ For further documentation on how to configure and use Polymod in your applicatio
 ## Further Reading
 
 https://www.fortressofdoors.com/player-friendly-atomic-game-modding/
+
+## Mod tools
+
+- `ModFingerprint.of(dir, deep)` gives a short id of a mod folder from its file list and sizes (or MD5 of each file with `deep`). `combined(dirs)` gives one id for a set of mods, and `diff(a, b)` lists the files that were added, removed or changed, so two players can check they have the same mods.
+- `ModDoctor.check(dir)` finds duplicate files (and how much space they take), atlas XMLs without their image, character images without atlas data, empty files and folders, names that only differ in case (which breaks on Android and Linux), very long paths and unusual characters. `summary(report)` prints it.
+- `ModProfiles` keeps named sets of enabled mods: `store(name, mods)`, `get`, `list`, `rename`, `remove`, `check(profile, available)` for missing mods, and `exportCode`/`importCode` to share a profile as text. Set `ModProfiles.file`, or `load` and `save`, to choose where they are kept.
