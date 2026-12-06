@@ -285,6 +285,20 @@ class ModTextures
     var path:String = id;
     var colon:Int = path.indexOf(':');
     if (colon >= 0 && colon < 16) path = path.substr(colon + 1);
+    var owner:Null<{dir:String, relative:String}> = ownerOf(path);
+    if (owner != null)
+    {
+      var entries:Null<Map<String, ModTextureEntry>> = registered.get(owner.dir);
+      if (entries == null) return null;
+      var wanted:String = owner.relative.toLowerCase();
+      for (relative => entry in entries)
+      {
+        if (relative.toLowerCase() != wanted) continue;
+        return entry.storedWidth == width && entry.storedHeight == height ? {width: entry.width, height: entry.height} : null;
+      }
+      return null;
+    }
+    if (resolvesFromMods()) return null;
     path = normalize(path).toLowerCase();
     while (path.length > 0)
     {
@@ -296,6 +310,39 @@ class ModTextures
       path = path.substr(slash + 1);
     }
     return null;
+  }
+
+  static function resolvesFromMods():Bool
+  {
+    @:privateAccess
+    return polymod.Polymod.assetLibrary != null;
+  }
+
+  static function ownerOf(path:String):Null<{dir:String, relative:String}>
+  {
+    @:privateAccess
+    var library = polymod.Polymod.assetLibrary;
+    if (library == null) return null;
+    var file:String = normalize(library.file(path));
+    if (file.length == 0) return null;
+    var best:Null<String> = null;
+    for (dir in registered.keys())
+      if (StringTools.startsWith(file, dir + '/') && (best == null || dir.length > best.length)) best = dir;
+    if (best == null)
+    {
+      var absolute:String = normalize(FileSystem.absolutePath(file));
+      for (dir in registered.keys())
+      {
+        var full:String = normalize(FileSystem.absolutePath(dir));
+        if (StringTools.startsWith(absolute, full + '/') && (best == null || dir.length > best.length))
+        {
+          best = dir;
+          file = dir + absolute.substr(full.length);
+        }
+      }
+    }
+    if (best == null) return null;
+    return {dir: best, relative: file.substr(best.length + 1)};
   }
 
   public static function halve(image:Image):Null<Image>
