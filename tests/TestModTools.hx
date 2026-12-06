@@ -143,6 +143,17 @@ class TestModTools
     check(polymod.mods.ModLoadOrder.summary(report).indexOf('turned off') >= 0, 'summary mentions disabled dependency');
     check(polymod.mods.ModLoadOrder.sortIds(['skin', 'week', 'unknown'], [skin, week]).join(',') == 'week,skin,unknown', 'sort ids');
 
+    final exported = polymod.mods.ModExporter.exportMod(root, '/tmp/pmt/out', '1.0 beta');
+    check(StringTools.endsWith(exported.path, 'mod-1.0_beta.zip') && FileSystem.exists(exported.path), 'export path ${exported.path}');
+    final zipped = haxe.zip.Reader.readZip(File.read(exported.path));
+    final names = [for (entry in zipped) entry.fileName];
+    check(names.indexOf('mod/data/a.json') >= 0 && names.indexOf('mod/_polymod_textures.json') < 0, 'export skips polymod files ${names.length}');
+    check(exported.files == names.length && names.length == 8, 'export file count ${exported.files}');
+    var roundTrip = '';
+    for (entry in zipped)
+      if (entry.fileName == 'mod/images/characters/bf.xml') roundTrip = haxe.zip.Reader.unzip(entry).toString();
+    check(StringTools.startsWith(roundTrip, '<?xml'), 'export data round trip');
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }
