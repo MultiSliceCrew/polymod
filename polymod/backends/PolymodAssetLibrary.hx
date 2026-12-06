@@ -276,7 +276,7 @@ class PolymodAssetLibrary
    */
   public function resolveImageAlias(id:String):Null<String>
   {
-    if (checkExists(id)) return id;
+    if (check(id)) return id;
     final extension = haxe.io.Path.extension(id).toLowerCase();
     if (PolymodConfig.imageAliases.length == 0 || !PolymodConfig.imageAliases.contains(extension)) return null;
     final stem = haxe.io.Path.withoutExtension(id);
@@ -284,7 +284,7 @@ class PolymodAssetLibrary
     {
       if (alias == extension) continue;
       final candidate = '$stem.$alias';
-      if (checkExists(candidate)) return candidate;
+      if (check(candidate)) return candidate;
     }
     return null;
   }
@@ -809,8 +809,60 @@ class PolymodAssetLibrary
    * @param type An asset type to filter by (optional).
    * @return Whether the given asset of the given type exists in the file system.
    */
+  public static inline final SCOPE_MARK:String = '@@';
+
+  public static function scoped(id:String, modId:String):String
+  {
+    if (id == null || modId == null || modId.length == 0 || id.indexOf(SCOPE_MARK) >= 0) return id;
+    var colon:Int = id.indexOf(':');
+    var prefix:String = '';
+    var rest:String = id;
+    if (colon > 0 && colon < 16 && id.indexOf('/') > colon)
+    {
+      prefix = id.substr(0, colon + 1);
+      rest = id.substr(colon + 1);
+    }
+    var parts:Array<String> = rest.split('/');
+    var insertAt:Int = parts.length > 2 && (parts[0] == 'assets' || parts[0] == 'mods') ? 2 : (parts.length > 1 ? 1 : 0);
+    parts.insert(insertAt, SCOPE_MARK + modId);
+    return prefix + parts.join('/');
+  }
+
+  public static function scopeOf(id:String):Null<{modId:String, id:String}>
+  {
+    if (id == null) return null;
+    var at:Int = id.indexOf(SCOPE_MARK);
+    if (at < 0) return null;
+    if (at > 0 && id.charAt(at - 1) != '/' && id.charAt(at - 1) != ':') return null;
+    var end:Int = id.indexOf('/', at);
+    if (end < 0) return null;
+    var modId:String = id.substring(at + SCOPE_MARK.length, end);
+    if (modId.length == 0) return null;
+    return {modId: modId, id: id.substr(0, at) + id.substr(end + 1)};
+  }
+
+  public static function unscope(id:String):String
+  {
+    var scope = scopeOf(id);
+    return scope != null ? scope.id : id;
+  }
+
+  function scopedFile(scope:{modId:String, id:String}):Null<String>
+  {
+    var index:Int = modIds.indexOf(scope.modId);
+    if (index < 0 || index >= modDirs.length) return null;
+    var path:String = Util.pathJoin(modDirs[index], stripAssetsPrefix(scope.id));
+    return cachedFileSystemExists(path) ? path : null;
+  }
+
   public function check(id:String, ?type:PolymodAssetType):Bool
   {
+    var scope = scopeOf(id);
+    if (scope != null)
+    {
+      if (scopedFile(scope) != null) return true;
+      return check(scope.id, type);
+    }
     var exists = checkExists(id);
     if (exists && type != null && type != PolymodAssetType.BYTES)
     {
@@ -828,6 +880,7 @@ class PolymodAssetLibrary
    */
   public function getType(id:String):PolymodAssetType
   {
+    id = unscope(id);
     var exists = checkExists(id);
     if (exists)
     {
@@ -845,6 +898,7 @@ class PolymodAssetLibrary
    */
   public function checkDirectly(id:String, modId:String = ''):Bool
   {
+    id = unscope(id);
     var idStripped = stripAssetsPrefix(id);
     if (modId == null || modId == '')
     {
@@ -861,6 +915,12 @@ class PolymodAssetLibrary
    */
   public function modIdOf(id:String):Null<String>
   {
+    var scope = scopeOf(id);
+    if (scope != null)
+    {
+      if (scopedFile(scope) != null) return scope.modId;
+      id = scope.id;
+    }
     var colon:Int = id.indexOf(':');
     if (colon > 0) id = id.substr(colon + 1);
     var idStripped = stripAssetsPrefix(id);
@@ -891,6 +951,16 @@ class PolymodAssetLibrary
    */
   public function file(id:String, modDir:String = ''):String
   {
+    var scope = scopeOf(id);
+    if (scope != null)
+    {
+      if (modDir == '')
+      {
+        var path:Null<String> = scopedFile(scope);
+        if (path != null) return path;
+      }
+      id = scope.id;
+    }
     var idStripped = stripAssetsPrefix(id);
     if (modDir != '')
     {
@@ -945,6 +1015,7 @@ class PolymodAssetLibrary
    */
   public function fileLocale(id:String):Null<String>
   {
+    id = unscope(id);
     #if firetongue
     if (localeAssetPrefix != null)
     {

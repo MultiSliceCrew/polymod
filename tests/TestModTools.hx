@@ -85,6 +85,14 @@ class TestModTools
     check(ModProfiles.rename('Weekend', 'Party') && ModProfiles.exists('party') && !ModProfiles.exists('weekend'), 'rename');
     check(ModProfiles.importCode('polymod:garbage') == null, 'bad code');
 
+    final scopedId = polymod.backends.PolymodAssetLibrary.scoped('assets/images/characters/BOYFRIEND.png', 'kapi');
+    check(scopedId == 'assets/images/@@kapi/characters/BOYFRIEND.png', 'scoped id $scopedId');
+    final scope = polymod.backends.PolymodAssetLibrary.scopeOf(scopedId);
+    check(scope != null && scope.modId == 'kapi' && scope.id == 'assets/images/characters/BOYFRIEND.png', 'scope parsed');
+    check(polymod.backends.PolymodAssetLibrary.unscope('images/@@m/x.png') == 'images/x.png', 'unscope');
+    check(polymod.backends.PolymodAssetLibrary.scopeOf('assets/images/mail@@x/y.png') == null, 'marker must start a folder');
+    check(polymod.backends.PolymodAssetLibrary.scoped(scopedId, 'other') == scopedId, 'no double scope');
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }
