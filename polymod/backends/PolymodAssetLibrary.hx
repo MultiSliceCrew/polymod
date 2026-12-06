@@ -39,6 +39,17 @@ class PolymodAssetLibrary
   public var assetPrefix(default, null):String = "assets/";
   public var modIds:Array<String> = [];
   public var modDirs:Array<String> = [];
+
+  /**
+   * Mod folders that win over every other loaded mod when they contain a file, last one first.
+   * Used to give the assets of the mod being played priority, like Psych Engine does.
+   */
+  public var focusDirs:Array<String> = [];
+
+  public function clearTextCache():Void
+  {
+    textCache.clear();
+  }
   public var ignoredFiles:Array<String> = [];
 
   var parseRules:ParseRules;
@@ -854,6 +865,13 @@ class PolymodAssetLibrary
     if (colon > 0) id = id.substr(colon + 1);
     var idStripped = stripAssetsPrefix(id);
 
+    var f:Int = focusDirs.length;
+    while (f-- > 0)
+    {
+      var index:Int = modDirs.indexOf(focusDirs[f]);
+      if (index >= 0 && index < modIds.length && cachedFileSystemExists(Util.pathJoin(focusDirs[f], idStripped))) return modIds[index];
+    }
+
     var i:Int = modDirs.length;
     while (i-- > 0)
     {
@@ -905,6 +923,14 @@ class PolymodAssetLibrary
 
         var filePath = Util.pathJoin(modDir, idStripped);
         if (cachedFileSystemExists(filePath)) result = filePath;
+      }
+    }
+    if (!resultLocalized)
+    {
+      for (focusDir in focusDirs)
+      {
+        var focusPath = Util.pathJoin(focusDir, idStripped);
+        if (cachedFileSystemExists(focusPath)) result = focusPath;
       }
     }
     return result;

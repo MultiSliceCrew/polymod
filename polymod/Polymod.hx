@@ -462,6 +462,65 @@ class Polymod
     return assetLibrary.modIdOf(assetId);
   }
 
+  /**
+   * Gives the files of one loaded mod priority over every other loaded mod, like Psych Engine does
+   * for the mod whose song is being played. Pass `null` to go back to the normal load order.
+   * @return The files whose winning mod changed, so their cached copies can be dropped.
+   */
+  public static function focusMod(modId:Null<String>):Array<String>
+  {
+    if (assetLibrary == null) return [];
+    var index:Int = modId == null ? -1 : assetLibrary.modIds.indexOf(modId);
+    var next:Array<String> = index >= 0 && index < assetLibrary.modDirs.length ? [assetLibrary.modDirs[index]] : [];
+    var previous:Array<String> = assetLibrary.focusDirs;
+    if (previous.join('|') == next.join('|')) return [];
+
+    var touched:Array<String> = [];
+    for (dir in previous.concat(next))
+    {
+      var id:Null<String> = modIdOfDir(dir);
+      if (id != null && !touched.contains(id)) touched.push(id);
+    }
+    var changed:Array<String> = [];
+    for (conflict in polymod.mods.ModConflicts.conflicts())
+    {
+      for (id in touched)
+      {
+        if (conflict.mods.contains(id))
+        {
+          if (!changed.contains(conflict.file)) changed.push(conflict.file);
+          break;
+        }
+      }
+    }
+    assetLibrary.focusDirs = next;
+    if (changed.length > 0) assetLibrary.clearTextCache();
+    return changed;
+  }
+
+  /**
+   * The mod whose files currently have priority, or `null`.
+   */
+  public static function focusedMod():Null<String>
+  {
+    if (assetLibrary == null || assetLibrary.focusDirs.length == 0) return null;
+    return modIdOfDir(assetLibrary.focusDirs[assetLibrary.focusDirs.length - 1]);
+  }
+
+  /**
+   * The loaded mod that provides the given asset, taking the focused mod into account.
+   */
+  public static function modOfAsset(id:String):Null<String>
+  {
+    return assetLibrary == null ? null : assetLibrary.modIdOf(id);
+  }
+
+  static function modIdOfDir(dir:String):Null<String>
+  {
+    var index:Int = assetLibrary.modDirs.indexOf(dir);
+    return index >= 0 && index < assetLibrary.modIds.length ? assetLibrary.modIds[index] : null;
+  }
+
   public static function listFilesOfMod(modId:String, ?type:PolymodAssetType):Array<String>
   {
     if (assetLibrary == null) return [];
