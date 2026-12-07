@@ -155,7 +155,7 @@ A mod can point asset ids at other files with `_polymod_redirects.json`, without
 }
 ```
 
-A redirect only applies while no higher mod has the real file. Targets can be other mod files or game files, and chains are followed up to 8 steps. `PolymodAssetLibrary.fallbackId(id)` gives the id the game asset library is asked for.
+Keys and values that both end with `/` redirect a whole folder, for example `"images/old-ui/": "images/ui/"`. A redirect only applies while no higher mod has the real file. Targets can be other mod files or game files, and chains are followed up to 8 steps. `PolymodAssetLibrary.fallbackId(id)` gives the id the game asset library is asked for.
 
 ### Mod settings
 

@@ -159,7 +159,7 @@ class TestMain
     addModFile(fileSystem, "mods/base/_variants/mobile/images/only-mobile.png", "only");
     addModFile(fileSystem, "mods/base/_variants/desktop/images/desktop.png", "desk");
     addModFile(fileSystem, "mods/top/_polymod_meta.json", meta);
-    addModFile(fileSystem, "mods/top/_polymod_redirects.json", '{"images/alias.png": "images/other.png", "images/chain.png": "images/alias.png", "assets/images/base-only.png": "images/from-game.png"}');
+    addModFile(fileSystem, "mods/top/_polymod_redirects.json", '{"images/alias.png": "images/other.png", "images/chain.png": "images/alias.png", "assets/images/base-only.png": "images/from-game.png", "images/old/": "images/", "sounds/legacy/": "sounds/new/"}');
     addModFile(fileSystem, "mods/top/_polymod_settings.json", '{"settings": [{"id": "hard", "type": "bool", "default": false}, {"id": "speed", "type": "number", "min": 0.5, "max": 3, "step": 0.25, "default": 1}, {"id": "skin", "options": ["a", "b", "c"], "default": "b"}, {"id": "tint", "type": "color", "default": "ff0000"}]}');
 
     polymod.PolymodConfig.variants = ["mobile"];
@@ -184,6 +184,9 @@ class TestMain
     assertEquals("assets/images/from-game.png", polymod.backends.PolymodAssetLibrary.fallbackId("assets/images/base-only.png"));
     assertEquals("shared:assets/images/from-game.png", polymod.backends.PolymodAssetLibrary.fallbackId("shared:assets/images/base-only.png"));
     assertEquals("assets/images/nothing.png", polymod.backends.PolymodAssetLibrary.fallbackId("assets/images/nothing.png"));
+    assertEquals("mods/base/images/other.png", library.file("assets/images/old/other.png"));
+    assertEquals("mods/base/_variants/mobile/images/real.png", library.file("assets/images/old/real.png"));
+    assertEquals("assets/sounds/new/hit.ogg", polymod.backends.PolymodAssetLibrary.fallbackId("assets/sounds/legacy/hit.ogg"));
 
     var settings = polymod.mods.ModSettings;
     polymod.mods.ModStorage.autoFlush = false;

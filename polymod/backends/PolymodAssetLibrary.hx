@@ -142,6 +142,8 @@ class PolymodAssetLibrary
 
   public var redirects(default, null):Map<String, Map<String, String>> = [];
 
+  public var folderRedirects(default, null):Map<String, Array<{from:String, to:String}>> = [];
+
   public var redirectCount(default, null):Int = 0;
 
   public static final MAX_REDIRECT_DEPTH:Int = 8;
@@ -184,6 +186,12 @@ class PolymodAssetLibrary
       if (cachedFileSystemExists(Util.pathJoin(dir, stripped)) || variantPath(dir, stripped) != null) return null;
       final map:Null<Map<String, String>> = redirects.get(dir);
       if (map != null && map.exists(stripped)) return map.get(stripped);
+      final folders:Null<Array<{from:String, to:String}>> = folderRedirects.get(dir);
+      if (folders != null)
+      {
+        for (entry in folders)
+          if (stripped.startsWith(entry.from)) return entry.to + stripped.substr(entry.from.length);
+      }
     }
     return null;
   }
@@ -220,6 +228,7 @@ class PolymodAssetLibrary
       if (text == null) return;
       final data:Dynamic = haxe.Json.parse(text);
       final map:Map<String, String> = [];
+      final folders:Array<{from:String, to:String}> = [];
       for (key in Reflect.fields(data))
       {
         final value:Dynamic = Reflect.field(data, key);
@@ -227,10 +236,18 @@ class PolymodAssetLibrary
         final from:String = stripAssetsPrefix(Util.cleanSlashes(key));
         final to:String = stripAssetsPrefix(Util.cleanSlashes(Std.string(value)));
         if (from.length == 0 || to.length == 0 || from == to) continue;
+        if (from.endsWith('/') && to.endsWith('/'))
+        {
+          folders.push({from: from, to: to});
+          redirectCount++;
+          continue;
+        }
         map.set(from, to);
         redirectCount++;
       }
+      folders.sort((a, b) -> b.from.length - a.from.length);
       redirects.set(modDir, map);
+      if (folders.length > 0) folderRedirects.set(modDir, folders);
     }
     catch (e:Dynamic)
     {
@@ -372,6 +389,7 @@ class PolymodAssetLibrary
       {
         fileExistsCache.clear();
         redirects = [];
+        folderRedirects = [];
         redirectCount = 0;
         for (dir in modDirs)
           loadRedirects(dir);
@@ -1217,6 +1235,7 @@ class PolymodAssetLibrary
   function init():Void
   {
     redirects = [];
+    folderRedirects = [];
     redirectCount = 0;
     assetTypes = [];
     typeLibraries = ['default' => []];
