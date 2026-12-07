@@ -461,7 +461,7 @@ class PolymodScriptClass
 
         var pack:String = cls.pkg.join('.');
         var list:Array<String> = _scriptClassesByPackage.get(pack) ?? [];
-        var fullPath:String = Util.getFullClassName(cls);
+        var fullPath:String = Util.getFullyQualifiedName(cls);
 
         if (!list.contains(fullPath)) list.push(fullPath);
 
@@ -701,7 +701,7 @@ class PolymodScriptClass
 
   static function getSuperClasses(classDecl:ClassDecl):Array<String>
   {
-    if (classDecl.extend == null)
+    if (classDecl == null || classDecl.extend == null)
     {
       // No superclasses.
       return [];
@@ -851,7 +851,7 @@ class PolymodScriptClass
     {
       var o = cast(t, PolymodStaticClassReference);
       typeClassDecl = o.cls;
-      typeFullName = Util.getFullClassName(typeClassDecl);
+      typeFullName = Util.getFullyQualifiedName(typeClassDecl);
     }
     else
     {
@@ -869,7 +869,7 @@ class PolymodScriptClass
       if (typeClassDecl != null)
       {
         // Re-assign full package.
-        typeFullName = Util.getFullClassName(typeClassDecl);
+        typeFullName = Util.getFullyQualifiedName(typeClassDecl);
       }
     }
 
@@ -949,7 +949,7 @@ class PolymodScriptClass
           if (!PolymodCppiaClassReference.isExtendableCppiaClass(clsPath))
           {
             Polymod.error(SCRIPT_PARSE_FAILED,
-              'Cannot extend compiled class ("${Util.getFullClassName(c)}" tried extending "$clsPath"). Mark it with @:hscriptExtendable and rebuild the compiled script.',
+              'Cannot extend compiled class ("${Util.getFullyQualifiedName(c)}" tried extending "$clsPath"). Mark it with @:hscriptExtendable and rebuild the compiled script.',
               SCRIPT_RUNTIME);
             return;
           }
@@ -964,7 +964,7 @@ class PolymodScriptClass
           {
             if (untyped !importedClass.cls._isHScriptedClass)
             {
-              Polymod.error(SCRIPT_PARSE_FAILED, 'Cannot extend non-scriptable class ("${Util.getFullClassName(c)}" tried extending "${pth.join('.')}").',
+              Polymod.error(SCRIPT_PARSE_FAILED, 'Cannot extend non-scriptable class ("${Util.getFullyQualifiedName(c)}" tried extending "${pth.join('.')}").',
                 SCRIPT_RUNTIME);
               return;
             }
@@ -1210,7 +1210,7 @@ class PolymodScriptClass
             var superClassPackage:String = '';
             if (superClass is PolymodScriptClass)
             {
-              superClassPackage = Util.getFullClassName((cast superClass : PolymodScriptClass)._c);
+              superClassPackage = Util.getFullyQualifiedName((cast superClass : PolymodScriptClass)._c);
             }
             else
             {
@@ -1447,7 +1447,7 @@ class PolymodScriptClass
 
   private inline function get_fullyQualifiedName():String
   {
-    return Util.getFullClassName(_c);
+    return Util.getFullyQualifiedName(_c);
   }
 
   private function validateInterfaces():Void
@@ -1585,10 +1585,22 @@ class PolymodScriptClass
       return func;
     }
 
-    var func = Reflect.field(_super, name);
-    if (func == null || !Reflect.isFunction(func)) return null;
-    _cachedSuperFunctionDecls.set(name, func);
-    return func;
+    if (_super != null)
+    {
+      var cls = Type.getClass(_super);
+      var instanceFields = cls != null ? Type.getInstanceFields(cls) : [];
+      if (instanceFields.contains(name))
+      {
+        var func = Reflect.field(_super, name);
+        if (func != null && Reflect.isFunction(func))
+        {
+          _cachedSuperFunctionDecls.set(name, func);
+          return func;
+        }
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -1742,7 +1754,7 @@ class PolymodScriptClass
    */
   public static function buildExtensionFunctionCache(clsDecl:ClassDecl, usingCache):Void
   {
-    var fullClassName:String = Util.getFullClassName(clsDecl);
+    var fullClassName:String = Util.getFullyQualifiedName(clsDecl);
     if (Interp._classDeclUsingCache.exists(fullClassName))
     {
       for (field => func in Interp._classDeclUsingCache.get(fullClassName))

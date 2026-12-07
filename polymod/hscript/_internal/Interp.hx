@@ -168,7 +168,7 @@ class Interp
     if (_proxy == null)
     {
       var clsDecl = getClassDecl() ?? return null;
-      return Util.getFullClassName(clsDecl);
+      return Util.getFullyQualifiedName(clsDecl);
     }
 
     return _proxy.fullyQualifiedName;
@@ -206,69 +206,49 @@ class Interp
       return clsRef.instantiate(args);
     }
 
-    // Try to retrieve a scripted class with this name in the same package.
-    if (getClassDecl().pkg != null && getClassDecl().pkg.length > 0)
-    {
-      var localClassId = getClassDecl().pkg.join('.') + "." + cl;
-      var clsRef = PolymodStaticClassReference.tryBuild(localClassId);
-      if (clsRef != null) return tryBuildClass(clsRef, args);
-    }
-
     // Try to retrieve a scripted class with this name in the base package.
     var clsRef = PolymodStaticClassReference.tryBuild(cl);
     if (clsRef != null) return tryBuildClass(clsRef, args);
 
-    @:privateAccess
-    if (getClassDecl().imports != null && getClassDecl().imports.exists(cl))
+    if (getClassDecl() != null)
     {
-      var clsRef = PolymodStaticClassReference.tryBuild(getClassDecl().imports.get(cl).fullPath);
-      if (clsRef != null) return tryBuildClass(clsRef, args);
-    }
-
-    @:privateAccess
-    if (getClassDecl()?.pkg != null)
-    {
-      @:privateAccess
-      var packagedClass = getClassDecl().pkg.join(".") + "." + cl;
-      if (_scriptClassDescriptors.exists(packagedClass))
+      // Try to retrieve a scripted class with this name in the same package.
+      if (getClassDecl().pkg != null && getClassDecl().pkg.length > 0)
       {
-        var clsRef = PolymodStaticClassReference.tryBuild(packagedClass);
+        var localClassId = getClassDecl().pkg.join('.') + '.' + cl;
+        var clsRef = PolymodStaticClassReference.tryBuild(localClassId);
         if (clsRef != null) return tryBuildClass(clsRef, args);
       }
-    }
-    @:privateAccess
-    if (getClassDecl()?.imports != null && getClassDecl().imports.exists(cl))
-    {
-      var importedClass:ClassImport = getClassDecl().imports.get(cl);
-      if (_scriptClassDescriptors.exists(importedClass.fullPath))
+
+      if (getClassDecl().imports != null && getClassDecl().imports.exists(cl))
       {
+        var importedClass:ClassImport = getClassDecl().imports.get(cl);
         var clsRef = PolymodStaticClassReference.tryBuild(importedClass.fullPath);
         if (clsRef != null) return tryBuildClass(clsRef, args);
-      }
 
-      // Ignore importedClass.enm as enums cannot be instantiated.
-
-      // Importing a blacklisted module creates an import with a `null` class, so we check for that here.
-      var abs = importedClass.abs;
-      if (abs != null)
-      {
-        try
+        // Importing a blacklisted module creates an import with a `null` class, so we check for that here.
+        // Ignore importedClass.enm as enums cannot be instantiated.
+        var abs = importedClass.abs;
+        if (abs != null)
         {
-          return abs.instantiate(args);
+          try
+          {
+            return abs.instantiate(args);
+          }
+          catch (e)
+          {
+            error(EInvalidModule(importedClass.fullPath));
+          }
         }
-        catch (e)
+
+        var cls = importedClass.cls;
+        if (cls != null)
         {
-          error(EInvalidModule(importedClass.fullPath));
+          return Type.createInstance(cls, args);
         }
-      }
 
-      var cls = importedClass.cls;
-      if (cls != null)
-      {
-        return Type.createInstance(cls, args);
+        error(EBlacklistedModule(importedClass.fullPath));
       }
-
-      error(EBlacklistedModule(importedClass.fullPath));
     }
 
     // resolve via dotted path
@@ -877,7 +857,7 @@ class Interp
    */
   static function registerScriptClassBlacklist(cls:ClassDecl):Void
   {
-    var clsName:String = Util.getFullClassName(cls);
+    var clsName:String = Util.getFullyQualifiedName(cls);
     if (cls.meta.length > 0 && cls.meta.findIndex((m) -> return m.name == ':unreflective') != -1)
     {
       Polymod.blacklistScriptClassImport(clsName);
@@ -958,7 +938,7 @@ class Interp
   }
   static function registerScriptClass(c:ClassDecl)
   {
-    var name = Util.getFullClassName(c);
+    var name = Util.getFullyQualifiedName(c);
 
     if (checkDuplicate(name)) return;
 
@@ -2326,13 +2306,14 @@ class Interp
 
     // Allow access to scripted classes for calling static functions.
 
-    if (getClassDecl().name == id)
+    if (getClassDecl() != null)
     {
-      // Self-referencing
-      return new PolymodStaticClassReference(getClassDecl());
-    }
-    else
-    {
+      if (getClassDecl().name == id)
+      {
+        // Self-referencing
+        return new PolymodStaticClassReference(getClassDecl());
+      }
+
       freshLookups();
       if (_plainDecl != getClassDecl())
       {
@@ -3174,7 +3155,7 @@ class Interp
         var abs:Null<PolymodStaticAbstractReference> = null;
         if (name != null)
         {
-          var imp = getClassDecl().imports.get(name);
+          var imp = getClassDecl()?.imports.get(name);
           if (imp != null)
           {
             fullPath = imp.fullPath;
@@ -5090,7 +5071,7 @@ class Interp
           };
           registerScriptClassBlacklist(classDecl);
           registerScriptClass(classDecl);
-          scriptClassOrigins.set(Util.getFullClassName(classDecl), origin);
+          scriptClassOrigins.set(Util.getFullyQualifiedName(classDecl), origin);
         case DInterface(i):
           if (isImportFile) continue;
 
@@ -5152,7 +5133,7 @@ class Interp
 
   public function validateClassMetadata():Void
   {
-    var clsDecl:ClassDecl = getClassDecl();
+    var clsDecl:ClassDecl = getClassDecl() ?? return;
     var clsName:String = getClassFullyQualifiedName();
 
     var clsMeta = clsDecl.meta ?? [];
@@ -5442,7 +5423,7 @@ class Interp
       // Now we need to import scripted classes.
       for (cls in _scriptClassDescriptors)
       {
-        var clsPath:String = Util.getFullClassName(cls);
+        var clsPath:String = Util.getFullyQualifiedName(cls);
         var classImport:ClassImport =
         {
           name: cls.name,
@@ -5579,7 +5560,7 @@ class Interp
 
     for (cls in _scriptClassDescriptors)
     {
-      var clsPath = Util.getFullClassName(cls);
+      var clsPath = Util.getFullyQualifiedName(cls);
 
       // Automatically import classes with the same package or a parent package.
       // First scripted classes.
@@ -5591,7 +5572,7 @@ class Interp
         {
           name: imp.name,
           pkg: imp.pkg,
-          fullPath: Util.getFullClassName(imp)
+          fullPath: Util.getFullyQualifiedName(imp)
         }
 
         if ((imp.pkg?.length ?? 0) == 0)
