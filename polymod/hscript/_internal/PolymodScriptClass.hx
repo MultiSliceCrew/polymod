@@ -1173,7 +1173,7 @@ class PolymodScriptClass
           {
             if (allowFieldShadowing)
             {
-              Polymod.warning(SCRIPT_CLASS_FIELD_SHADOWED, 'Script class "${Util.getFullClassName(_c)}" redefines "${f.name}" from its superclass, the script will use its own value.');
+              Polymod.warning(SCRIPT_CLASS_FIELD_SHADOWED, 'Script class "${Util.getFullyQualifiedName(_c)}" redefines "${f.name}" from its superclass, the script will use its own value.');
               continue;
             }
             // Throw an error if the script class has an instance field with the same name as one from the super class.
@@ -1187,7 +1187,7 @@ class PolymodScriptClass
           {
             if (allowFieldShadowing)
             {
-              Polymod.warning(SCRIPT_CLASS_FIELD_SHADOWED, 'Script class "${Util.getFullClassName(_c)}" redefines "${f.name}" from its superclass, the script will use its own function.');
+              Polymod.warning(SCRIPT_CLASS_FIELD_SHADOWED, 'Script class "${Util.getFullyQualifiedName(_c)}" redefines "${f.name}" from its superclass, the script will use its own function.');
               continue;
             }
             // Throw an error if a function redefines a superclass variable.
