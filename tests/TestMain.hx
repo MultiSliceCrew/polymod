@@ -23,6 +23,7 @@ class TestMain
     run("invalid syntax", testInvalidSyntax);
     run("script asset loading and cache", testScriptAssetLoading);
     run("HScriptedClass integration", testScriptedClass);
+    run("redirects, variants and settings", testRedirectsAndVariants);
 
     println('$passed/${passed + failed.length} tests passed');
 
@@ -145,6 +146,60 @@ class TestMain
     assertEquals(null, secondRunner.get("missing-test", assetHandler));
     assertEquals(2, loadCount);
     ScriptRunner.clearScripts();
+  }
+
+  static function testRedirectsAndVariants():Void
+  {
+    var fileSystem = new MemoryFileSystem({modRoot: "mods"});
+    var meta = '{"title":"T","description":"","author":"P","api_version":"0.1.0","mod_version":"1.0.0"}';
+    addModFile(fileSystem, "mods/base/_polymod_meta.json", meta);
+    addModFile(fileSystem, "mods/base/images/real.png", "base-real");
+    addModFile(fileSystem, "mods/base/images/other.png", "base-other");
+    addModFile(fileSystem, "mods/base/_variants/mobile/images/real.png", "mobile-real");
+    addModFile(fileSystem, "mods/base/_variants/mobile/images/only-mobile.png", "only");
+    addModFile(fileSystem, "mods/base/_variants/desktop/images/desktop.png", "desk");
+    addModFile(fileSystem, "mods/top/_polymod_meta.json", meta);
+    addModFile(fileSystem, "mods/top/_polymod_redirects.json", '{"images/alias.png": "images/other.png", "images/chain.png": "images/alias.png", "assets/images/base-only.png": "images/from-game.png"}');
+    addModFile(fileSystem, "mods/top/_polymod_settings.json", '{"settings": [{"id": "hard", "type": "bool", "default": false}, {"id": "speed", "type": "number", "min": 0.5, "max": 3, "step": 0.25, "default": 1}, {"id": "skin", "options": ["a", "b", "c"], "default": "b"}, {"id": "tint", "type": "color", "default": "ff0000"}]}');
+
+    polymod.PolymodConfig.variants = ["mobile"];
+    Polymod.init({
+      modRoot: "mods",
+      dirs: ["base", "top"],
+      framework: CUSTOM,
+      customBackend: tests.TestBackend,
+      customFilesystem: fileSystem,
+      useScriptedClasses: false,
+      skipDependencyChecks: true
+    });
+    var library = polymod.backends.PolymodAssetLibrary.active;
+    assertTrue(library != null, "library should be active");
+    if (library == null) return;
+    assertEquals("mods/base/_variants/mobile/images/real.png", library.file("assets/images/real.png"));
+    assertTrue(library.check("assets/images/only-mobile.png"), "mobile only file should exist");
+    assertTrue(!library.check("assets/images/desktop.png"), "other variants should be hidden");
+    assertEquals("mods/base/images/other.png", library.file("assets/images/alias.png"));
+    assertEquals("mods/base/images/other.png", library.file("assets/images/chain.png"));
+    assertTrue(!library.check("assets/images/base-only.png"), "redirect to the game should fall back");
+    assertEquals("assets/images/from-game.png", polymod.backends.PolymodAssetLibrary.fallbackId("assets/images/base-only.png"));
+    assertEquals("shared:assets/images/from-game.png", polymod.backends.PolymodAssetLibrary.fallbackId("shared:assets/images/base-only.png"));
+    assertEquals("assets/images/nothing.png", polymod.backends.PolymodAssetLibrary.fallbackId("assets/images/nothing.png"));
+
+    var settings = polymod.mods.ModSettings;
+    polymod.mods.ModStorage.autoFlush = false;
+    assertEquals(4, settings.definitions("top").length);
+    assertEquals(false, settings.get("top", "hard"));
+    assertEquals("b", settings.get("top", "skin"));
+    assertEquals("#FF0000", settings.get("top", "tint"));
+    assertEquals(3.0, settings.set("top", "speed", 9));
+    assertEquals(1.25, settings.set("top", "speed", 1.3));
+    assertEquals("c", settings.cycle("top", "skin"));
+    assertEquals("a", settings.cycle("top", "skin"));
+    assertEquals(true, settings.cycle("top", "hard"));
+    settings.reset("top");
+    assertEquals(1.0, settings.getFloat("top", "speed"));
+    assertEquals(0, settings.definitions("base").length);
+    polymod.PolymodConfig.variants = [];
   }
 
   static function testScriptedClass():Void

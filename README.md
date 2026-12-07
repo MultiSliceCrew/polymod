@@ -139,3 +139,39 @@ https://www.fortressofdoors.com/player-friendly-atomic-game-modding/
 - `ModFingerprint.of(dir, deep)` gives a short id of a mod folder from its file list and sizes (or MD5 of each file with `deep`). `combined(dirs)` gives one id for a set of mods, and `diff(a, b)` lists the files that were added, removed or changed, so two players can check they have the same mods.
 - `ModDoctor.check(dir)` finds duplicate files (and how much space they take), atlas XMLs without their image, character images without atlas data, empty files and folders, names that only differ in case (which breaks on Android and Linux), very long paths and unusual characters. `summary(report)` prints it.
 - `ModProfiles` keeps named sets of enabled mods: `store(name, mods)`, `get`, `list`, `rename`, `remove`, `check(profile, available)` for missing mods, and `exportCode`/`importCode` to share a profile as text. Set `ModProfiles.file`, or `load` and `save`, to choose where they are kept.
+
+### Platform variants
+
+Set `PolymodConfig.variants` (for example `['mobile', 'android']`) before loading mods. A mod can then put files under `_variants/<name>/`, and they replace the normal file only on matching platforms. Later names in the list win, so `_variants/android/images/bg.png` beats `_variants/mobile/images/bg.png`, which beats `images/bg.png`. Variant folders that are not in the list are ignored.
+
+### Redirects
+
+A mod can point asset ids at other files with `_polymod_redirects.json`, without copying them:
+
+```json
+{
+  "images/characters/bf-alt.png": "images/characters/BOYFRIEND.png",
+  "music/menu.ogg": "music/freakyMenu.ogg"
+}
+```
+
+A redirect only applies while no higher mod has the real file. Targets can be other mod files or game files, and chains are followed up to 8 steps. `PolymodAssetLibrary.fallbackId(id)` gives the id the game asset library is asked for.
+
+### Mod settings
+
+Mods describe their options in `_polymod_settings.json`, as a list or under `settings`:
+
+```json
+{
+  "settings": [
+    {"id": "hardMode", "type": "bool", "label": "Hard mode", "default": false},
+    {"id": "speed", "type": "number", "min": 0.5, "max": 3, "step": 0.25, "default": 1},
+    {"id": "skin", "options": ["classic", "pixel"], "default": "classic"},
+    {"id": "tint", "type": "color", "default": "#FF0000"}
+  ]
+}
+```
+
+Types are `bool`, `number`, `int`, `percent`, `choice`, `text`, `color` and `key`, with `category`, `description` and `restart` as extras. Psych Engine `settings.json` files (`name`, `save`, `value`) are read too.
+
+`ModSettings.get(modId, id)`, `getBool`, `getFloat` and `getString` read values. Values are clamped, snapped to `step` and checked against the options. `set`, `cycle`, `reset` and `values` change and list them, and `onChange` reports changes. Values are kept in `ModStorage`. Set `ModSettings.reader` to read the settings file from somewhere else.

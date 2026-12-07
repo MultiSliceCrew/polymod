@@ -161,6 +161,14 @@ class PolymodConfig
    */
   public static var imageAliases:Array<String> = [];
 
+  public static var variantRoot:String = '_variants';
+
+  public static var variants:Array<String> = [];
+
+  public static var redirectFile:String = '_polymod_redirects.json';
+
+  public static var settingsFile:String = '_polymod_settings.json';
+
   #if lime
   /**
    * Decodes images Lime can not read, like BMP or TGA. Called with the file bytes and path when Lime returns nothing.

@@ -135,6 +135,107 @@ class PolymodAssetLibrary
     init();
 
     buildAllFilesCache();
+    active = this;
+  }
+
+  public static var active(default, null):Null<PolymodAssetLibrary> = null;
+
+  public var redirects(default, null):Map<String, Map<String, String>> = [];
+
+  public var redirectCount(default, null):Int = 0;
+
+  public static final MAX_REDIRECT_DEPTH:Int = 8;
+
+  public static function fallbackId(id:String):String
+  {
+    id = unscope(id);
+    final library:Null<PolymodAssetLibrary> = active;
+    if (library == null || library.redirectCount == 0) return id;
+    final colon:Int = id.indexOf(':');
+    final head:String = colon > 0 ? id.substr(0, colon + 1) : '';
+    final rest:String = colon > 0 ? id.substr(colon + 1) : id;
+    final stripped:String = library.stripAssetsPrefix(rest);
+    final target:Null<String> = library.redirectOf(stripped);
+    if (target == null) return id;
+    return head + rest.substr(0, rest.length - stripped.length) + target;
+  }
+
+  public function redirectOf(stripped:String):Null<String>
+  {
+    if (redirectCount == 0) return null;
+    var current:String = stripped;
+    var found:Null<String> = null;
+    for (_ in 0...MAX_REDIRECT_DEPTH)
+    {
+      final next:Null<String> = winningRedirect(current);
+      if (next == null || next == current || next == stripped) break;
+      found = next;
+      current = next;
+    }
+    return found;
+  }
+
+  function winningRedirect(stripped:String):Null<String>
+  {
+    var i:Int = modDirs.length;
+    while (i-- > 0)
+    {
+      final dir:String = modDirs[i];
+      if (cachedFileSystemExists(Util.pathJoin(dir, stripped)) || variantPath(dir, stripped) != null) return null;
+      final map:Null<Map<String, String>> = redirects.get(dir);
+      if (map != null && map.exists(stripped)) return map.get(stripped);
+    }
+    return null;
+  }
+
+  function variantPath(modDir:String, stripped:String):Null<String>
+  {
+    final list:Array<String> = PolymodConfig.variants;
+    var i:Int = list.length;
+    while (i-- > 0)
+    {
+      final path:String = Util.pathJoin(modDir, Util.pathJoin(Util.pathJoin(PolymodConfig.variantRoot, list[i]), stripped));
+      if (cachedFileSystemExists(path)) return path;
+    }
+    return null;
+  }
+
+  public static function variantOf(file:String):Null<{variant:String, id:String}>
+  {
+    final root:String = PolymodConfig.variantRoot + '/';
+    if (!file.startsWith(root)) return null;
+    final rest:String = file.substr(root.length);
+    final slash:Int = rest.indexOf('/');
+    if (slash <= 0) return null;
+    return {variant: rest.substr(0, slash), id: rest.substr(slash + 1)};
+  }
+
+  function loadRedirects(modDir:String):Void
+  {
+    final path:String = Util.pathJoin(modDir, PolymodConfig.redirectFile);
+    if (!cachedFileSystemExists(path)) return;
+    try
+    {
+      final text:Null<String> = fileSystem.getFileContent(path);
+      if (text == null) return;
+      final data:Dynamic = haxe.Json.parse(text);
+      final map:Map<String, String> = [];
+      for (key in Reflect.fields(data))
+      {
+        final value:Dynamic = Reflect.field(data, key);
+        if (value == null) continue;
+        final from:String = stripAssetsPrefix(Util.cleanSlashes(key));
+        final to:String = stripAssetsPrefix(Util.cleanSlashes(Std.string(value)));
+        if (from.length == 0 || to.length == 0 || from == to) continue;
+        map.set(from, to);
+        redirectCount++;
+      }
+      redirects.set(modDir, map);
+    }
+    catch (e:Dynamic)
+    {
+      Polymod.warning(MOD_LOAD_FAILED, 'Could not read the redirects of $modDir: $e');
+    }
   }
 
   /**
@@ -264,6 +365,18 @@ class PolymodAssetLibrary
       for (dir in modDirs)
         fileExistsCache.remove(Util.pathJoin(dir, stripped));
       fileExistsCache.remove(stripped);
+    }
+    for (id in ids)
+    {
+      if (Path.withoutDirectory(id) == PolymodConfig.redirectFile)
+      {
+        fileExistsCache.clear();
+        redirects = [];
+        redirectCount = 0;
+        for (dir in modDirs)
+          loadRedirects(dir);
+        break;
+      }
     }
     if (structural)
     {
@@ -953,11 +1066,15 @@ class PolymodAssetLibrary
       if (index >= 0 && index < modIds.length && cachedFileSystemExists(Util.pathJoin(focusDirs[f], idStripped))) return modIds[index];
     }
 
+    var redirected:Null<String> = redirectOf(idStripped);
+    if (redirected != null) idStripped = redirected;
+
     var i:Int = modDirs.length;
     while (i-- > 0)
     {
       if (i >= modIds.length) continue;
       if (cachedFileSystemExists(Util.pathJoin(modDirs[i], idStripped))) return modIds[i];
+      if (PolymodConfig.variants.length > 0 && variantPath(modDirs[i], idStripped) != null) return modIds[i];
     }
     return null;
   }
@@ -989,6 +1106,9 @@ class PolymodAssetLibrary
       return Util.pathJoin(modDir, idStripped);
     }
 
+    var redirected:Null<String> = redirectOf(idStripped);
+    if (redirected != null) return file(redirected);
+
     var result = '';
     var resultLocalized = false;
     for (modDir in modDirs)
@@ -1013,7 +1133,9 @@ class PolymodAssetLibrary
         // If we have an asset prefix
 
         var filePath = Util.pathJoin(modDir, idStripped);
-        if (cachedFileSystemExists(filePath)) result = filePath;
+        var variant:Null<String> = PolymodConfig.variants.length > 0 ? variantPath(modDir, idStripped) : null;
+        if (variant != null) result = variant;
+        else if (cachedFileSystemExists(filePath)) result = filePath;
       }
     }
     if (!resultLocalized)
@@ -1021,7 +1143,9 @@ class PolymodAssetLibrary
       for (focusDir in focusDirs)
       {
         var focusPath = Util.pathJoin(focusDir, idStripped);
-        if (cachedFileSystemExists(focusPath)) result = focusPath;
+        var focusVariant:Null<String> = PolymodConfig.variants.length > 0 ? variantPath(focusDir, idStripped) : null;
+        if (focusVariant != null) result = focusVariant;
+        else if (cachedFileSystemExists(focusPath)) result = focusPath;
       }
     }
     return result;
@@ -1066,8 +1190,11 @@ class PolymodAssetLibrary
     if (isAssetExcluded(id)) return false;
 
     id = stripAssetsPrefix(id);
+    var redirected:Null<String> = redirectOf(id);
+    if (redirected != null) return checkExists(redirected);
     for (modDir in modDirs)
     {
+      if (PolymodConfig.variants.length > 0 && variantPath(modDir, id) != null) return true;
       #if firetongue
       if (localeAssetPrefix != null)
       {
@@ -1089,6 +1216,8 @@ class PolymodAssetLibrary
 
   function init():Void
   {
+    redirects = [];
+    redirectCount = 0;
     assetTypes = [];
     typeLibraries = ['default' => []];
 
@@ -1202,8 +1331,21 @@ class PolymodAssetLibrary
 
     all ??= [];
 
+    loadRedirects(modDir);
+
     for (file in all)
     {
+      if (file == PolymodConfig.redirectFile || file == PolymodConfig.settingsFile) continue;
+      var variant = variantOf(file);
+      if (variant != null)
+      {
+        if (PolymodConfig.variants.contains(variant.variant) && !assetTypes.exists(variant.id))
+        {
+          assetTypes.set(variant.id, getAssetType(Path.extension(variant.id).toLowerCase()));
+          typeLibraries.get('default').push(variant.id);
+        }
+        continue;
+      }
       var ext:String = Path.extension(file).toLowerCase();
       var assetType = getAssetType(ext);
       assetTypes.set(file, assetType);

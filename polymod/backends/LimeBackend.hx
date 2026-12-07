@@ -517,7 +517,7 @@ class LimeModLibrary extends LimeAssetLibrary
   function fallbackExists(id:String, ?type:String) {
     // Null safety in Lime please?
     @:nullSafety(Off)
-    return fallback != null && fallback.exists(PolymodAssetLibrary.unscope(id), type);
+    return fallback != null && fallback.exists(PolymodAssetLibrary.fallbackId(id), type);
   }
 
   public function preloadImagesToCache():Void
@@ -576,7 +576,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.getAsset(PolymodAssetLibrary.unscope(id), assetType);
+        return fallback.getAsset(PolymodAssetLibrary.fallbackId(id), assetType);
       }
     }
     // No fallback.
@@ -692,7 +692,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.getAudioBuffer(PolymodAssetLibrary.unscope(id));
+        return fallback.getAudioBuffer(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return null;
@@ -715,7 +715,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.getBytes(PolymodAssetLibrary.unscope(id));
+        return fallback.getBytes(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return null;
@@ -752,7 +752,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.getFont(PolymodAssetLibrary.unscope(id));
+        return fallback.getFont(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return null;
@@ -833,7 +833,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.getImage(PolymodAssetLibrary.unscope(id));
+        return fallback.getImage(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return null;
@@ -871,7 +871,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-          return fallback.getPath(PolymodAssetLibrary.unscope(id));
+          return fallback.getPath(PolymodAssetLibrary.fallbackId(id));
       }
     }
 
@@ -896,7 +896,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        modText = fallback.getText(PolymodAssetLibrary.unscope(id));
+        modText = fallback.getText(PolymodAssetLibrary.fallbackId(id));
       }
     }
 
@@ -925,7 +925,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.loadBytes(PolymodAssetLibrary.unscope(id));
+        return fallback.loadBytes(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return Bytes.loadFromFile('');
@@ -954,7 +954,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.loadFont(PolymodAssetLibrary.unscope(id));
+        return fallback.loadFont(PolymodAssetLibrary.fallbackId(id));
       }
     }
     #if (js && html5)
@@ -1009,7 +1009,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.loadImage(PolymodAssetLibrary.unscope(id));
+        return fallback.loadImage(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return Image.loadFromFile('');
@@ -1050,7 +1050,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.loadAudioBuffer(PolymodAssetLibrary.unscope(id));
+        return fallback.loadAudioBuffer(PolymodAssetLibrary.fallbackId(id));
       }
     }
     return AudioBuffer.loadFromFile('');
@@ -1094,7 +1094,7 @@ class LimeModLibrary extends LimeAssetLibrary
     {
       var localePath:Null<String> = p.fileLocale(id);
 
-      var base:Future<String> = (localePath != null && fallbackExists(localePath)) ? fallback.loadText(localePath) : fallback.loadText(PolymodAssetLibrary.unscope(id));
+      var base:Future<String> = (localePath != null && fallbackExists(localePath)) ? fallback.loadText(localePath) : fallback.loadText(PolymodAssetLibrary.fallbackId(id));
       return base.then((text) -> {
         return Future.withValue(p.mergeAndAppendText(id, text ?? ''));
       });
@@ -1119,7 +1119,7 @@ class LimeModLibrary extends LimeAssetLibrary
       }
       else
       {
-        return fallback.isLocal(PolymodAssetLibrary.unscope(id), assetType);
+        return fallback.isLocal(PolymodAssetLibrary.fallbackId(id), assetType);
       }
     }
     return false;
@@ -1380,7 +1380,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
   function fallbackExists(id:String, ?type:String) {
     // Null safety in Lime please?
     @:nullSafety(Off)
-    return fallback != null && fallback.exists(PolymodAssetLibrary.unscope(id), type);
+    return fallback != null && fallback.exists(PolymodAssetLibrary.fallbackId(id), type);
   }
 
   function buildRedirectId(id:String):String
@@ -1439,7 +1439,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
 
       return buffer;
     }
-    return fallback.getAudioBuffer(PolymodAssetLibrary.unscope(id));
+    return fallback.getAudioBuffer(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function getBytes(id:String):Bytes
@@ -1449,7 +1449,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
     {
       return polymodLibrary.fileSystem.getFileBytes(redirectId);
     }
-    return fallback.getBytes(PolymodAssetLibrary.unscope(id));
+    return fallback.getBytes(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function getFont(id:String):Font
@@ -1468,7 +1468,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       #end
     }
 
-    return fallback.getFont(PolymodAssetLibrary.unscope(id));
+    return fallback.getFont(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function getImage(id:String):Image
@@ -1485,7 +1485,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
 
       return image;
     }
-    return fallback.getImage(PolymodAssetLibrary.unscope(id));
+    return fallback.getImage(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function getText(id:String):String
@@ -1501,7 +1501,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
     {
       return redirectId;
     }
-    return fallback.getPath(PolymodAssetLibrary.unscope(id));
+    return fallback.getPath(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function isLocal(id:String, type:String):Bool
@@ -1511,7 +1511,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
     {
       return true;
     }
-    return fallback.isLocal(PolymodAssetLibrary.unscope(id), type);
+    return fallback.isLocal(PolymodAssetLibrary.fallbackId(id), type);
   }
 
   public override function loadBytes(id:String):Future<Bytes>
@@ -1526,7 +1526,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       #end
     }
 
-    return fallback.loadBytes(PolymodAssetLibrary.unscope(id));
+    return fallback.loadBytes(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function loadFont(id:String):Future<Font>
@@ -1541,7 +1541,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       #end
     }
 
-    return fallback.loadFont(PolymodAssetLibrary.unscope(id));
+    return fallback.loadFont(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function loadImage(id:String):Future<Image>
@@ -1556,7 +1556,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       return imageFuture;
     }
 
-    return fallback.loadImage(PolymodAssetLibrary.unscope(id));
+    return fallback.loadImage(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function loadAudioBuffer(id:String)
@@ -1571,7 +1571,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       return audioBufferFuture;
     }
 
-    return fallback.loadAudioBuffer(PolymodAssetLibrary.unscope(id));
+    return fallback.loadAudioBuffer(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function loadText(id:String):Future<String>
@@ -1586,7 +1586,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       return textFuture;
     }
 
-    return fallback.loadText(PolymodAssetLibrary.unscope(id));
+    return fallback.loadText(PolymodAssetLibrary.fallbackId(id));
   }
 
   public override function list(type:String):Array<String>
