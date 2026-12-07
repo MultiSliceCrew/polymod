@@ -154,6 +154,11 @@ class TestModTools
       if (entry.fileName == 'mod/images/characters/bf.xml') roundTrip = haxe.zip.Reader.unzip(entry).toString();
     check(StringTools.startsWith(roundTrip, '<?xml'), 'export data round trip');
 
+    final psych = polymod.mods.ModSettings.parse('[{"name": "Hard Mode", "save": "hardMode", "type": "bool", "value": true}, {"name": "Volume", "save": "vol", "type": "percent", "value": 0.5}, {"name": "Skin", "save": "skin", "type": "string", "value": "b", "options": ["a", "b"]}, {"name": "Dodge", "save": "dodge", "type": "keybind", "keyboard": "SPACE"}]');
+    check(psych.length == 4 && psych[0].id == 'hardMode' && psych[0].label == 'Hard Mode' && psych[0].defaultValue == true, 'psych settings ids');
+    check(psych[1].type == NUMBER && psych[1].max == 1 && psych[1].defaultValue == 0.5, 'psych percent');
+    check(psych[2].type == CHOICE && psych[2].defaultValue == 'b' && psych[3].type == KEY && psych[3].defaultValue == 'SPACE', 'psych choice and key');
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }
