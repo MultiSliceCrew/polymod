@@ -1768,6 +1768,12 @@ class ModMetadata
   public var updateUrl:String = '';
 
   /**
+   * What the mod asks to be allowed to do, like `network` or `files`.
+   * The game decides with `polymod.mods.ModPermissions`.
+   */
+  public var permissions:Array<String> = [];
+
+  /**
    * A list of dependencies.
    * These other mods must be also be loaded in order for this mod to load,
    * and this mod must be loaded after the dependencies.
@@ -1878,6 +1884,7 @@ class ModMetadata
     if (loadBefore.length > 0) Reflect.setField(json, 'loadBefore', loadBefore);
     if (incompatible.length > 0) Reflect.setField(json, 'incompatible', incompatible);
     if (updateUrl.length > 0) Reflect.setField(json, 'updateUrl', updateUrl);
+    if (permissions.length > 0) Reflect.setField(json, 'permissions', permissions);
     return Json.stringify(json, null, '    ');
   }
 
@@ -1946,6 +1953,7 @@ class ModMetadata
     m.loadBefore = JsonHelp.arrStr(json, 'loadBefore', []) ?? [];
     m.incompatible = JsonHelp.arrStr(json, 'incompatible', []) ?? [];
     m.updateUrl = JsonHelp.str(json, 'updateUrl');
+    m.permissions = [for (permission in (JsonHelp.arrStr(json, 'permissions', []) ?? [])) permission.toLowerCase()];
 
     try
     {
