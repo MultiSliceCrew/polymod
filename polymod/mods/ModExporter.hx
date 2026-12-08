@@ -29,6 +29,11 @@ class ModExporter
     'Thumbs.db'
   ];
 
+  /**
+   * Polymod files that belong to the mod itself and are always exported.
+   */
+  public static final KEEP:Array<String> = ['_polymod_meta.json', '_polymod_icon.png', '_polymod_settings.json', '_polymod_redirects.json', '_polymod_pack.txt'];
+
   static final STORED_EXTENSIONS:Array<String> = ['png', 'jpg', 'jpeg', 'ogg', 'mp3', 'mp4', 'webm', 'zip', 'astc', 'ktx', 'ktx2', 'webp', 'gif'];
 
   public static function excluded(relative:String, exclude:Array<String>):Bool
@@ -36,7 +41,7 @@ class ModExporter
     for (part in relative.split('/'))
     {
       if (exclude.contains(part)) return true;
-      if (part.startsWith('_polymod_')) return true;
+      if (part.startsWith('_polymod_') && !KEEP.contains(part)) return true;
     }
     return exclude.contains(relative);
   }
