@@ -639,6 +639,12 @@ class JSONParseFormat implements BaseParseFormat
     var baseJson:JSONData = parse(baseText);
     var mergeJson:JSONData = parse(mergeText);
 
+    var legacy:Null<Array<Dynamic>> = legacyMergePatches(mergeJson, baseJson);
+    if (legacy != null)
+    {
+      return print(JSONPatch.applyPatches(baseJson, legacy));
+    }
+
     if (JsonMerge.isObject(mergeJson))
     {
       return print(JsonMerge.merge(baseJson, mergeJson));
@@ -652,6 +658,96 @@ class JSONParseFormat implements BaseParseFormat
   public function print(data:Dynamic):String
   {
     return haxe.Json.stringify(data, replacer, space);
+  }
+
+  /**
+   * Turns the merge format used before Polymod 1.8 (`{"merge": [{"target": "a.b[1].c", "payload": ...}]}`)
+   * into JSON patches, or returns null when `data` is not in that format.
+   */
+  public static function legacyMergePatches(data:Dynamic, ?base:Dynamic):Null<Array<Dynamic>>
+  {
+    if (!JsonMerge.isObject(data)) return null;
+    var fields:Array<String> = Reflect.fields(data);
+    if (fields.length != 1 || fields[0] != 'merge') return null;
+    var entries:Dynamic = Reflect.field(data, 'merge');
+    if (!Std.isOfType(entries, Array)) return null;
+    var patches:Array<Dynamic> = [];
+    for (entry in (entries : Array<Dynamic>))
+    {
+      if (entry == null || entry.target == null) return null;
+      var pointer:Null<String> = legacyTargetToPointer(Std.string(entry.target));
+      if (pointer == null) return null;
+      var exists:Bool = base != null && pointerExists(base, pointer);
+      patches.push({op: exists ? 'replace' : 'add', path: pointer, value: entry.payload});
+    }
+    return patches;
+  }
+
+  /**
+   * Converts a dotted target like `data.enemies[1].weapon` to a JSON pointer like `/data/enemies/1/weapon`.
+   */
+  public static function legacyTargetToPointer(target:String):Null<String>
+  {
+    var trimmed:String = StringTools.trim(target);
+    if (trimmed.length == 0) return null;
+    var parts:Array<String> = [];
+    var token:String = '';
+    var i:Int = 0;
+    while (i < trimmed.length)
+    {
+      var char:String = trimmed.charAt(i);
+      if (char == '.')
+      {
+        if (token.length > 0) parts.push(token);
+        token = '';
+      }
+      else if (char == '[')
+      {
+        if (token.length > 0) parts.push(token);
+        token = '';
+        var close:Int = trimmed.indexOf(']', i);
+        if (close < 0) return null;
+        var index:String = StringTools.trim(trimmed.substring(i + 1, close));
+        if (index.length > 1 && (index.charAt(0) == '"' || index.charAt(0) == "'")) index = index.substring(1, index.length - 1);
+        parts.push(index);
+        i = close;
+      }
+      else
+      {
+        token += char;
+      }
+      i++;
+    }
+    if (token.length > 0) parts.push(token);
+    if (parts.length == 0) return null;
+    return '/' + [for (part in parts) StringTools.replace(StringTools.replace(part, '~', '~0'), '/', '~1')].join('/');
+  }
+
+  static function pointerExists(data:Dynamic, pointer:String):Bool
+  {
+    var current:Dynamic = data;
+    for (raw in pointer.substr(1).split('/'))
+    {
+      var part:String = StringTools.replace(StringTools.replace(raw, '~1', '/'), '~0', '~');
+      if (current == null) return false;
+      if (Std.isOfType(current, Array))
+      {
+        var index:Null<Int> = Std.parseInt(part);
+        var list:Array<Dynamic> = current;
+        if (index == null || index < 0 || index >= list.length) return false;
+        current = list[index];
+      }
+      else if (JsonMerge.isObject(current))
+      {
+        if (!Reflect.hasField(current, part)) return false;
+        current = Reflect.field(current, part);
+      }
+      else
+      {
+        return false;
+      }
+    }
+    return true;
   }
 }
 
