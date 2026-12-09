@@ -109,6 +109,10 @@ typedef PolymodParams =
    */
   ?fileSystemParams:PolymodFileSystemParams,
   /**
+   * (optional) Wrap the filesystem in a `CachedFileSystem` that remembers lookups, directory listings and small text files.
+   */
+  ?cacheFileSystem:Bool,
+  /**
    * (optional) Specify the name of your assets folder.
    * Defaults to `assets/`; if your assets folder is not named `assets/`, you can specify the correct name here.
    * This prevents some bugs when calling `Assets.list()`, among other things.
@@ -278,6 +282,10 @@ class Polymod
     if (params.fileSystemParams.modRoot == null) params.fileSystemParams.modRoot = modRoot;
     if (params.apiVersionRule == null) params.apiVersionRule = VersionUtil.DEFAULT_VERSION_RULE;
     var fileSystem = PolymodFileSystem.makeFileSystem(params.customFilesystem, params.fileSystemParams);
+    if (params.cacheFileSystem == true && !Std.isOfType(fileSystem, polymod.fs.CachedFileSystem))
+      fileSystem = new polymod.fs.CachedFileSystem(fileSystem);
+    else if (Std.isOfType(fileSystem, polymod.fs.CachedFileSystem))
+      (cast fileSystem : polymod.fs.CachedFileSystem).clear();
 
     // Fetch mod metadata and exclude broken mods.
     var modsToLoad:Array<ModMetadata> = [];
@@ -954,6 +962,16 @@ class Polymod
 
     Polymod.debug('Clearing backend asset cache...');
     assetLibrary.clearCache();
+    if (Std.isOfType(assetLibrary.fileSystem, polymod.fs.CachedFileSystem))
+      (cast assetLibrary.fileSystem : polymod.fs.CachedFileSystem).clear();
+  }
+
+  /**
+   * Clears the cache of parsed scripts, so every script is parsed again on the next reload.
+   */
+  public static function clearScriptParseCache():Void
+  {
+    polymod.hscript._internal.ModuleParseCache.clear();
   }
 
   /**
