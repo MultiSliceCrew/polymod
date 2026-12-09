@@ -5126,8 +5126,7 @@ class Interp
 
   public function addModule(moduleContents:String, ?origin:String = "hscript")
   {
-    var parser = new Parser();
-    var decls = parser.parseModule(moduleContents, origin);
+    var decls = ModuleParseCache.parse(moduleContents, origin);
     registerModules(decls, origin);
   }
 
