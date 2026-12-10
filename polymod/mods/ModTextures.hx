@@ -33,6 +33,14 @@ class ModTextures
   public static inline var VERSION:Int = 1;
 
   public static var keepOriginals:Bool = true;
+
+  public static var maxDecodePixels:Int = 48 * 1024 * 1024;
+
+  #if target.threaded
+  static final jobMutex:sys.thread.Mutex = new sys.thread.Mutex();
+  static final running:Map<String, Bool> = [];
+  static final finished:Array<{dir:String, report:ModTextureReport, onDone:Null<ModTextureReport->Void>}> = [];
+  #end
   public static var extensions:Array<String> = ['png', 'jpg', 'jpeg'];
 
   static final registered:Map<String, Map<String, ModTextureEntry>> = [];
@@ -130,7 +138,7 @@ class ModTextures
     return false;
   }
 
-  public static function optimize(dir:String, maxSize:Int, ?onProgress:(Int, Int, String) -> Void):ModTextureReport
+  public static function optimize(dir:String, maxSize:Int, ?onProgress:(Int, Int, String) -> Void, registerAfter:Bool = true):ModTextureReport
   {
     var report:ModTextureReport = {
       checked: 0,
@@ -167,6 +175,14 @@ class ModTextures
       if (onProgress != null) onProgress(index, oversized.length, item.relative);
       index++;
       var path:String = Path.join([dir, item.relative]);
+      if ((item.width : Float) * item.height > maxDecodePixels)
+      {
+        report.failed.push(item.relative);
+        continue;
+      }
+      #if cpp
+      cpp.vm.Gc.run(true);
+      #end
       try
       {
         var image:Null<Image> = Image.fromFile(path);
@@ -178,15 +194,13 @@ class ModTextures
         var previous:Null<ModTextureEntry> = manifest.get(item.relative);
         var sourceWidth:Int = previous != null ? previous.width : image.width;
         var sourceHeight:Int = previous != null ? previous.height : image.height;
-        var current:Image = image;
-        while (current.width > maxSize || current.height > maxSize)
-        {
-          var half:Null<Image> = halve(current);
-          if (half == null) break;
-          if (current != image) current.buffer.data = null;
-          current = half;
-        }
-        if (current == image)
+        var factor:Int = 1;
+        while (Math.ceil(image.width / factor) > maxSize || Math.ceil(image.height / factor) > maxSize)
+          factor *= 2;
+        var current:Null<Image> = factor > 1 ? downscale(image, factor) : null;
+        image.buffer.data = null;
+        image = null;
+        if (current == null)
         {
           report.failed.push(item.relative);
           continue;
@@ -194,7 +208,6 @@ class ModTextures
         var encoded:Null<Bytes> = current.encode(Path.extension(path).toLowerCase() == 'png' ? lime.graphics.ImageFileFormat.PNG : lime.graphics.ImageFileFormat.JPEG, 90);
         var width:Int = current.width;
         var height:Int = current.height;
-        image.buffer.data = null;
         current.buffer.data = null;
         if (encoded == null || encoded.length == 0)
         {
@@ -209,8 +222,7 @@ class ModTextures
         }
         var temp:String = path + '.tmp';
         File.saveBytes(temp, encoded);
-        FileSystem.deleteFile(path);
-        FileSystem.rename(temp, path);
+        replaceFile(temp, path);
         manifest.set(item.relative, {
           width: sourceWidth,
           height: sourceHeight,
@@ -230,7 +242,7 @@ class ModTextures
     }
 
     writeManifest(dir, manifest, maxSize);
-    if (registered.exists(normalize(dir))) register(dir);
+    if (registerAfter && registered.exists(normalize(dir))) register(dir);
     return report;
   }
 
@@ -343,6 +355,151 @@ class ModTextures
     }
     if (best == null) return null;
     return {dir: best, relative: file.substr(best.length + 1)};
+  }
+
+  static function replaceFile(temp:String, path:String):Void
+  {
+    #if windows
+    FileSystem.deleteFile(path);
+    #end
+    try
+    {
+      FileSystem.rename(temp, path);
+    }
+    catch (_:Dynamic)
+    {
+      if (FileSystem.exists(path)) FileSystem.deleteFile(path);
+      FileSystem.rename(temp, path);
+    }
+  }
+
+  public static function downscale(image:Image, factor:Int):Null<Image>
+  {
+    if (factor <= 1) return null;
+    if (factor == 2) return halve(image);
+    var width:Int = image.width;
+    var height:Int = image.height;
+    var outWidth:Int = Std.int(Math.max(1, Math.ceil(width / factor)));
+    var outHeight:Int = Std.int(Math.max(1, Math.ceil(height / factor)));
+    if (image.premultiplied) image.premultiplied = false;
+    if (image.format != RGBA32) image.format = RGBA32;
+    var source:UInt8Array = image.buffer.data;
+    var out:UInt8Array = new UInt8Array(outWidth * outHeight * 4);
+    var stride:Int = width * 4;
+    for (y in 0...outHeight)
+    {
+      var startY:Int = y * factor;
+      var endY:Int = startY + factor < height ? startY + factor : height;
+      for (x in 0...outWidth)
+      {
+        var startX:Int = x * factor;
+        var endX:Int = startX + factor < width ? startX + factor : width;
+        var red:Float = 0;
+        var green:Float = 0;
+        var blue:Float = 0;
+        var plainRed:Float = 0;
+        var plainGreen:Float = 0;
+        var plainBlue:Float = 0;
+        var alpha:Int = 0;
+        var count:Int = 0;
+        for (sy in startY...endY)
+        {
+          var row:Int = sy * stride;
+          for (sx in startX...endX)
+          {
+            var i:Int = row + sx * 4;
+            var a:Int = source[i + 3];
+            red += source[i] * a;
+            green += source[i + 1] * a;
+            blue += source[i + 2] * a;
+            plainRed += source[i];
+            plainGreen += source[i + 1];
+            plainBlue += source[i + 2];
+            alpha += a;
+            count++;
+          }
+        }
+        var o:Int = (y * outWidth + x) * 4;
+        if (alpha == 0)
+        {
+          out[o] = Std.int(plainRed / count);
+          out[o + 1] = Std.int(plainGreen / count);
+          out[o + 2] = Std.int(plainBlue / count);
+          out[o + 3] = 0;
+          continue;
+        }
+        out[o] = Std.int(red / alpha + 0.5);
+        out[o + 1] = Std.int(green / alpha + 0.5);
+        out[o + 2] = Std.int(blue / alpha + 0.5);
+        out[o + 3] = Std.int(alpha / count + 0.5);
+      }
+    }
+    var buffer:ImageBuffer = new ImageBuffer(out, outWidth, outHeight, 32, RGBA32);
+    buffer.transparent = image.buffer.transparent;
+    return new Image(buffer);
+  }
+
+  public static function isOptimizing(dir:String):Bool
+  {
+    #if target.threaded
+    jobMutex.acquire();
+    var result:Bool = running.exists(normalize(dir));
+    jobMutex.release();
+    return result;
+    #else
+    return false;
+    #end
+  }
+
+  public static function optimizeInBackground(dir:String, maxSize:Int, ?onDone:ModTextureReport->Void):Bool
+  {
+    #if target.threaded
+    var key:String = normalize(dir);
+    jobMutex.acquire();
+    if (running.exists(key))
+    {
+      jobMutex.release();
+      return false;
+    }
+    running.set(key, true);
+    jobMutex.release();
+    sys.thread.Thread.create(() ->
+    {
+      var report:ModTextureReport = {checked: 0, shrunk: [], failed: [], savedBytes: 0};
+      try
+      {
+        report = optimize(dir, maxSize, null, false);
+      }
+      catch (_:Dynamic) {}
+      jobMutex.acquire();
+      running.remove(key);
+      finished.push({dir: dir, report: report, onDone: onDone});
+      jobMutex.release();
+    });
+    return true;
+    #else
+    var report:ModTextureReport = optimize(dir, maxSize);
+    if (onDone != null) onDone(report);
+    return true;
+    #end
+  }
+
+  public static function update():Int
+  {
+    #if target.threaded
+    if (finished.length == 0) return 0;
+    jobMutex.acquire();
+    var done = finished.splice(0, finished.length);
+    jobMutex.release();
+    for (job in done)
+    {
+      if (registered.exists(normalize(job.dir))) register(job.dir);
+      if (job.onDone != null) job.onDone(job.report);
+    }
+    return done.length;
+    #else
+    return 0;
+    #end
   }
 
   public static function halve(image:Image):Null<Image>
