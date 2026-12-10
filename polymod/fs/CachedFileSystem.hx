@@ -73,6 +73,7 @@ class CachedFileSystem implements IFileSystem
 
   public function invalidate(path:String):Void
   {
+    if (path == null) return;
     existsCache.remove(path);
     directoryCache.remove(path);
     listCache.remove(path);
@@ -99,6 +100,7 @@ class CachedFileSystem implements IFileSystem
 
   public function exists(path:String):Bool
   {
+    if (path == null) return inner.exists(path);
     final cached:Null<Bool> = existsCache.get(path);
     if (cached != null)
     {
@@ -118,6 +120,7 @@ class CachedFileSystem implements IFileSystem
 
   public function isDirectory(path:String):Bool
   {
+    if (path == null) return inner.isDirectory(path);
     final cached:Null<Bool> = directoryCache.get(path);
     if (cached != null)
     {
@@ -144,6 +147,7 @@ class CachedFileSystem implements IFileSystem
 
   public function readDirectory(path:String):Array<String>
   {
+    if (path == null) return inner.readDirectory(path);
     final cached:Null<Array<String>> = listCache.get(path);
     if (cached != null)
     {
@@ -158,6 +162,7 @@ class CachedFileSystem implements IFileSystem
 
   public function readDirectoryRecursive(path:String):Array<String>
   {
+    if (path == null) return inner.readDirectoryRecursive(path);
     final cached:Null<Array<String>> = recursiveCache.get(path);
     if (cached != null)
     {
@@ -172,6 +177,7 @@ class CachedFileSystem implements IFileSystem
 
   public function readModDirectory(modDir:String, recursive:Bool = true):Array<String>
   {
+    if (modDir == null) return inner.readModDirectory(modDir, recursive);
     final key:String = '$modDir|$recursive';
     final cached:Null<Array<String>> = modListCache.get(key);
     if (cached != null)
@@ -187,6 +193,7 @@ class CachedFileSystem implements IFileSystem
 
   public function getFileContent(path:String):Null<String>
   {
+    if (path == null) return inner.getFileContent(path);
     if (cacheText)
     {
       final cached:Null<String> = textCache.get(path);
