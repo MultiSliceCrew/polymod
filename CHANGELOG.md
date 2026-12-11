@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `Interp.maxCallDepth` stops runaway recursion in scripted functions with a clear error.
 - `Interp.maxLoopSeconds` (and `Interp.defaultMaxLoopSeconds`) stops loops that run for longer than the given time.
 - `polymod.hscript.ScriptEvents`, an event bus shared by every script and the game: `on`, `once`, `off`, `offOwner`, `emit` (returns `false` when a listener returned `false`), `collect`, `has`, `count`, `list` and `clear`. Listeners run by priority, and errors in one listener do not stop the others. The bus is cleared with `Polymod.clearScripts()`.
+- `polymod.mods.ModChangelog` reads a mod's `CHANGELOG.md` (versions, dates, sections and items), compares versions, and with `markSeen` and `unseen` shows only what changed since the version the player last saw.
+- `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
+- `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
 - `throw` keeps the thrown value instead of turning it into a string.
 - Typed catches only catch values of their type, and are tried in order like in Haxe. An error inside a catch block is no longer caught by the next catch. `catch (e)` without a type is supported.
