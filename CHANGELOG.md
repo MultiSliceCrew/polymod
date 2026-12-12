@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- `polymod.mods.ModResolver` plans mod changes with dependencies: `enable` turns on the installed dependencies (checking their versions) and turns off mods that can't work with it, `disable` also turns off the mods that need it, `repair` fixes a whole list, and `requiredFor` and `describe` explain the plan. Every plan comes back in load order.
+- `polymod.mods.ModHotReload` reloads mods while the game runs: it watches the loaded mod folders, waits until the files settle, clears the asset cache, parses and registers the scripts again when they changed, and tells the game what changed (scripts, data, images, audio, added and removed files) with `onBeforeReload` and `onReload`. Call `update()` every frame, or `reloadAll()` to reload everything.
 - Regular expression literals in scripts: `~/pattern/flags` (flags `i`, `g`, `m`, `s` and `u`), the same as Haxe source.
 - `untyped expr` is accepted in scripts and evaluates `expr`.
 - `Interp.onError` lets each interpreter handle its own script errors (for example to show them in game) instead of the global error popup, for top level code, functions and callbacks.
