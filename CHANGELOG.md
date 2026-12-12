@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- `polymod.mods.ModApi` lets mods use each other: `expose` a function, `call` it from another mod with a fallback, `callAll` for every mod that offers it, and `available(modId, ">=1.2.0")` to check a mod and its version. `unload` and `prune` remove what a disabled or reloaded mod exposed, along with its `ScriptEvents` listeners, and errors in one mod are reported without stopping the others.
+- `polymod.mods.ModMigrations` updates a mod's saved data when a newer version is installed: `add(modId, version, step)` for each version that changed the data, then `run`, `runById` or `runAll` apply the steps between the saved and the loaded version, oldest first, each one once. A step that fails stops there and is tried again next time.
 - `polymod.mods.ModResolver` plans mod changes with dependencies: `enable` turns on the installed dependencies (checking their versions) and turns off mods that can't work with it, `disable` also turns off the mods that need it, `repair` fixes a whole list, and `requiredFor` and `describe` explain the plan. Every plan comes back in load order.
 - `polymod.mods.ModHotReload` reloads mods while the game runs: it watches the loaded mod folders, waits until the files settle, clears the asset cache, parses and registers the scripts again when they changed, and tells the game what changed (scripts, data, images, audio, added and removed files) with `onBeforeReload` and `onReload`. Call `update()` every frame, or `reloadAll()` to reload everything.
 - Regular expression literals in scripts: `~/pattern/flags` (flags `i`, `g`, `m`, `s` and `u`), the same as Haxe source.
