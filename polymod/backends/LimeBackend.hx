@@ -773,7 +773,7 @@ class LimeModLibrary extends LimeAssetLibrary
   function decodeModImage(path:String):Null<Image>
   {
     var image:Null<Image> = null;
-    var custom = PolymodConfig.imageDecoder != null && ~/\.(bmp|tga|qoi)$/i.match(path);
+    var custom = PolymodConfig.imageDecoder != null && PolymodConfig.decoderImageExtensions.contains(haxe.io.Path.extension(path).toLowerCase());
     if (!custom)
     {
       image = Image.fromFile(path);

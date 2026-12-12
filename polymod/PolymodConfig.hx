@@ -174,6 +174,11 @@ class PolymodConfig
    * Decodes images Lime can not read, like BMP or TGA. Called with the file bytes and path when Lime returns nothing.
    */
   public static var imageDecoder:Null<(bytes:haxe.io.Bytes, path:String) -> Null<lime.graphics.Image>> = null;
+
+  /**
+   * Image extensions that always go straight to `imageDecoder`, skipping Lime, such as compressed textures decoded in software.
+   */
+  public static var decoderImageExtensions:Array<String> = ['bmp', 'tga', 'qoi'];
   #end
 
   /**
