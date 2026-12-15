@@ -2271,6 +2271,12 @@ enum abstract PolymodErrorCode(String) from String to String
    */
   public var MOD_API_VERSION_MISMATCH:String = 'mod_api_version_mismatch';
 
+  /**
+   * Two mod folders have metadata with the same mod ID.
+   * - Only the first folder, by name, is used. Change the `id` in one of the metadata files or remove the copy.
+   */
+  public var MOD_ID_DUPLICATE:String = 'mod_id_duplicate';
+
   //
   // Polymod App Configuration Errors
   //

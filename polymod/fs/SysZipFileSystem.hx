@@ -217,7 +217,7 @@ class SysZipFileSystem extends SysFileSystem
 
     var result:Array<ModMetadata> = super.scanMods(apiVersionRule);
 
-    var knownDirectories:Array<String> = [for (key => value in this.modMetadataLocations) value];
+    var knownDirectories:Array<String> = [for (meta in result) meta.dirName];
 
     // Also add all mods in subdirectories in ZIP files.
     // This is needed because `SysFileSystem.scanMods` only finds metadata files at the root of the ZIP.
@@ -261,7 +261,15 @@ class SysZipFileSystem extends SysFileSystem
         continue;
       }
 
+      if (modMetadataLocations.exists(meta.id))
+      {
+        Polymod.warning(MOD_ID_DUPLICATE, 'Mod "${baseDir}" uses the id "${meta.id}" that "${modMetadataLocations.get(meta.id)}" already has, so it was skipped',
+          SCAN);
+        continue;
+      }
+
       // Found a new mod!
+      knownDirectories.push(baseDir);
       modMetadataLocations.set(meta.id, baseDir);
       result.push(meta);
     }

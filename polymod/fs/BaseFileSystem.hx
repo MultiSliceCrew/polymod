@@ -148,51 +148,13 @@ abstract class BaseFileSystem implements IFileSystem
     if (apiVersionRule == null) apiVersionRule = VersionUtil.DEFAULT_VERSION_RULE;
 
     var result:Array<ModMetadata> = [];
+    var locations:Map<String, String> = [];
 
-    for (modId => modDir in modMetadataLocations)
-    {
-      if (!hasMetadataFile(modDir))
-      {
-        // Remove locations that no longer have metadata.
-        modMetadataLocations.remove(modId);
-        continue;
-      }
-
-      var meta:Null<ModMetadata> = this.getMetadataByModDir(modDir, PolymodErrorOrigin.SCAN);
-      if (meta == null)
-      {
-        // Remove locations whose metadata can no longer be parsed.
-        modMetadataLocations.remove(modId);
-        continue;
-      }
-
-      if (!meta.isCompatible(apiVersionRule))
-      {
-        // Remove locations whose metadata is no longer compatible with the current API version.
-        Polymod.warning(
-          MOD_API_VERSION_MISMATCH,
-          'Mod "${modDir}" is not compatible with API version "${apiVersionRule.toString()}", got "${meta.apiVersion.toString()}"',
-          SCAN
-        );
-        modMetadataLocations.remove(modId);
-        continue;
-      }
-
-      // Leave the known metadata in place.
-      result.push(meta);
-    }
-
-    // Now check EVERY directory.
-    var knownDirectories:Array<String> = [for (key => value in modMetadataLocations) value];
-    var dirsInModRoot:Array<String> = readDirectory(modRoot);
+    // Read every directory on every scan, so a mod is never skipped because of a stale cached location.
+    var dirsInModRoot:Array<String> = readDirectory(modRoot).copy();
+    dirsInModRoot.sort(compareNames);
     for (modDir in dirsInModRoot)
     {
-      if (knownDirectories.contains(modDir))
-      {
-        // We've already found mod metadata there.
-        continue;
-      }
-
       if (!hasMetadataFile(modDir))
       {
         // No mod metadata there.
@@ -217,12 +179,31 @@ abstract class BaseFileSystem implements IFileSystem
         continue;
       }
 
-      // Found a new mod!
-      modMetadataLocations.set(meta.id, modDir);
+      if (locations.exists(meta.id))
+      {
+        Polymod.warning(
+          MOD_ID_DUPLICATE,
+          'Mod "${modDir}" uses the id "${meta.id}" that "${locations.get(meta.id)}" already has, so it was skipped',
+          SCAN
+        );
+        continue;
+      }
+
+      locations.set(meta.id, modDir);
       result.push(meta);
     }
 
+    modMetadataLocations = locations;
     return result;
+  }
+
+  static function compareNames(a:String, b:String):Int
+  {
+    var left:String = a.toLowerCase();
+    var right:String = b.toLowerCase();
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return a < b ? -1 : (a > b ? 1 : 0);
   }
 
   /**
