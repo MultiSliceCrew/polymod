@@ -1,0 +1,20 @@
+var out = [];
+function total(first, ...rest:Int) { var t = first; for (x in rest) t += x; return t; }
+out.push(total(1, 2, 3, 4));
+function add3(a, b, c) return a + b + c;
+var values = [1, 2, 3];
+out.push(add3(...values));
+out.push([0, ...values, 4].length);
+inline var doubled = 21 * 2;
+out.push(doubled);
+var o = {'my key': 3, "other": 4};
+out.push(Reflect.field(o, 'my key') + Reflect.field(o, 'other'));
+var a = null;
+a ??= 5;
+out.push(a ?? 0);
+var b = null;
+out.push(b ?? 6);
+var sum = 0;
+for (i in 0...5) sum += i;
+out.push(sum);
+out.join(',');

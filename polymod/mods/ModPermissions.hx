@@ -3,6 +3,8 @@ package polymod.mods;
 import haxe.Json;
 import polymod.Polymod.ModMetadata;
 
+using StringTools;
+
 enum abstract ModPermissionState(String) from String to String
 {
   var GRANTED = 'granted';
@@ -39,6 +41,144 @@ class ModPermissions
   ];
 
   static var decisions:Null<Map<String, Map<String, ModPermissionState>>> = null;
+
+  /**
+   * Make scripts follow the permissions: a script from a mod that may not use a permission gets an error
+   * when it touches a class or field guarded by it, and `onBlocked` is called so the game can ask the player.
+   * Scripts that don't come from a mod (the game's own assets) are never limited.
+   */
+  public static var enforce(default, set):Bool = false;
+
+  /**
+   * Called when a script was stopped, with the mod, the permission it needs and what it tried to use.
+   * Grant the permission and the next try works.
+   */
+  public static var onBlocked:Null<(modId:String, permission:String, target:String) -> Void> = null;
+
+  /**
+   * Class names, package prefixes (ending in `.`) and `Class.field` names guarded by each permission.
+   */
+  public static final guards:Map<String, String> = [
+    'sys.io.File' => 'files',
+    'sys.FileSystem' => 'files',
+    'sys.io.FileInput' => 'files',
+    'sys.io.FileOutput' => 'files',
+    'Sys.setCwd' => 'files',
+    'sys.io.Process' => 'process',
+    'Sys.command' => 'process',
+    'Sys.putEnv' => 'process',
+    'sys.net.' => 'network',
+    'sys.ssl.' => 'network',
+    'haxe.Http' => 'network',
+    'haxe.http.' => 'network',
+    'openfl.net.' => 'network',
+    'lime.net.' => 'network',
+    'lime.system.Clipboard' => 'clipboard',
+    'openfl.desktop.Clipboard' => 'clipboard'
+  ];
+
+  static var classGuardCache:Map<String, String> = new Map();
+  static var fieldGuards:Null<Map<String, Map<String, String>>> = null;
+
+  /**
+   * Guards `target` (a class name, a package prefix ending in `.`, or `Class.field`) with `permission`.
+   */
+  public static function guard(target:String, permission:String):Void
+  {
+    guards.set(target, permission.toLowerCase());
+    resetGuards();
+  }
+
+  public static function unguard(target:String):Void
+  {
+    guards.remove(target);
+    resetGuards();
+  }
+
+  /**
+   * The permission needed to use `className`, or `className.field` when `field` is given, or null.
+   */
+  public static function permissionFor(className:String, ?field:String):Null<String>
+  {
+    if (className == null) return null;
+    if (field != null)
+    {
+      if (fieldGuards == null) buildFieldGuards();
+      final byField = fieldGuards.get(className);
+      if (byField != null)
+      {
+        final permission:Null<String> = byField.get(field);
+        if (permission != null) return permission;
+      }
+    }
+    final cached:Null<String> = classGuardCache.get(className);
+    if (cached != null) return cached.length > 0 ? cached : null;
+    var best:String = '';
+    var bestLength:Int = -1;
+    for (target => permission in guards)
+    {
+      final matches:Bool = target.endsWith('.') ? className.startsWith(target) : className == target;
+      if (matches && target.length > bestLength)
+      {
+        best = permission;
+        bestLength = target.length;
+      }
+    }
+    classGuardCache.set(className, best);
+    return best.length > 0 ? best : null;
+  }
+
+  /**
+   * Whether a script of `modId` may use `className` (or one of its fields). Calls `onBlocked` when it may not.
+   */
+  public static function check(modId:Null<String>, className:String, ?field:String):Bool
+  {
+    if (!enforce || modId == null) return true;
+    final permission:Null<String> = permissionFor(className, field);
+    if (permission == null || allowedById(modId, permission)) return true;
+    if (onBlocked != null) onBlocked(modId, permission, field != null ? '$className.$field' : className);
+    return false;
+  }
+
+  static function buildFieldGuards():Void
+  {
+    fieldGuards = new Map();
+    for (target => permission in guards)
+    {
+      if (target.endsWith('.')) continue;
+      final dot:Int = target.lastIndexOf('.');
+      if (dot <= 0) continue;
+      final owner:String = target.substr(0, dot);
+      final field:String = target.substr(dot + 1);
+      if (field.length == 0 || field.charCodeAt(0) < 'a'.code || field.charCodeAt(0) > 'z'.code) continue;
+      var byField = fieldGuards.get(owner);
+      if (byField == null)
+      {
+        byField = new Map();
+        fieldGuards.set(owner, byField);
+      }
+      byField.set(field, permission);
+    }
+  }
+
+  static function resetGuards():Void
+  {
+    classGuardCache = new Map();
+    fieldGuards = null;
+    changed();
+  }
+
+  static function changed():Void
+  {
+    polymod.hscript._internal.PolymodScriptClass.bumpBlacklistGeneration();
+  }
+
+  static function set_enforce(value:Bool):Bool
+  {
+    enforce = value;
+    changed();
+    return value;
+  }
 
   public static function info(permission:String):ModPermissionInfo
   {
@@ -148,6 +288,7 @@ class ModPermissions
     final id:String = permission.toLowerCase();
     perms.set(id, value);
     if (write) save();
+    changed();
     if (onDecision != null) onDecision(modId, id, value);
   }
 

@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- Mod permissions are now enforced in scripts when `ModPermissions.enforce` is on. Guarded classes and fields (files, process, network and clipboard by default, change them with `guard` and `unguard`) need the matching permission from the mod that owns the script, and a blocked use is reported with the mod, the permission and the target, and sent to `ModPermissions.onBlocked`. `permissionFor` tells which permission a class or field needs.
+- Mod packages (format 2) store a SHA-256 hash for every file and a digest of the whole package. `ModPack.verify` checks a package, and `install` rejects a mod with missing, changed or extra files when `verifyOnInstall` is on.
+- `ModConflicts` marks file conflicts with identical content (`checkContent`), lists only the real ones with `realConflicts`, and reports scripted classes defined by more than one script with `scriptClasses()`, also in `summary`.
+- Spread in calls and array literals (`f(...args)`, `[...a, ...b]`) and rest arguments in local functions.
+- `inline var` and `inline final` in scripts, and quoted keys in object literals (`{"my-key": 1}`).
+- Enum constructor patterns in `switch` for native and scripted enums (`case Some(v)`, `case None`), extractors (`case f(_) => value`), and `getIndex`, `getName`, `getParameters` and `equals` on enum values.
 - `polymod.mods.ModApi` lets mods use each other: `expose` a function, `call` it from another mod with a fallback, `callAll` for every mod that offers it, and `available(modId, ">=1.2.0")` to check a mod and its version. `unload` and `prune` remove what a disabled or reloaded mod exposed, along with its `ScriptEvents` listeners, and errors in one mod are reported without stopping the others.
 - `polymod.mods.ModMigrations` updates a mod's saved data when a newer version is installed: `add(modId, version, step)` for each version that changed the data, then `run`, `runById` or `runAll` apply the steps between the saved and the loaded version, oldest first, each one once. A step that fails stops there and is tried again next time.
 - `polymod.mods.ModResolver` plans mod changes with dependencies: `enable` turns on the installed dependencies (checking their versions) and turns off mods that can't work with it, `disable` also turns off the mods that need it, `repair` fixes a whole list, and `requiredFor` and `describe` explain the plan. Every plan comes back in load order.
@@ -24,10 +30,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
 - `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
+- On C++, a script error thrown inside a function, loop or `try` was caught as a `return`, `break` or `continue` and could be lost.
+- `??` no longer swallows the character after it.
+- `IntIterator` is always kept, so `for (i in 0...n)` works in projects built with dead code elimination.
 - `throw` keeps the thrown value instead of turning it into a string.
 - Typed catches only catch values of their type, and are tried in order like in Haxe. An error inside a catch block is no longer caught by the next catch. `catch (e)` without a type is supported.
 - Safe navigation now skips the whole chain like Haxe: `a?.b.c`, `a?.b().c` and `a?.b[0]` return `null` when `a` is `null` instead of failing on the next field. The left side is only evaluated once when assigning with `a?.b = value`.
 ## Changed
+- Scripts run much faster: `return` no longer throws an exception, static functions and allowed fields are cached (cleared when the blacklist or overrides change), and locals use a class instead of an anonymous structure. Calls take about a third of the time on C++.
 - Merged the latest FunkinCrew/polymod changes.
 - Reading an array with a non numeric index (`array["name"]`) returns `null` instead of the first element on C++ targets; float indexes are truncated.
 

@@ -19,11 +19,15 @@ class TestMain
     run("closures", testClosures);
     run("control flow", testControlFlow);
     run("array indexing", testArrayIndexing);
+    run("switch patterns", testPatterns);
+    run("rest, spread, inline var, quoted keys and null coalescing", testSyntax);
     run("truthiness", testTruthiness);
     run("invalid syntax", testInvalidSyntax);
     run("script asset loading and cache", testScriptAssetLoading);
     run("HScriptedClass integration", testScriptedClass);
     run("redirects, variants and settings", testRedirectsAndVariants);
+    run("mod permissions", testPermissions);
+    run("mod conflicts", testConflicts);
 
     println('$passed/${passed + failed.length} tests passed');
 
@@ -81,6 +85,135 @@ class TestMain
   static function testControlFlow():Void
   {
     assertEquals(18, executeFixture("control_flow.hxs"));
+  }
+
+  static function testPatterns():Void
+  {
+    assertEquals("4,2,8,big,3,0,None", executeFixture("patterns.hxs"));
+  }
+
+  static function testSyntax():Void
+  {
+    assertEquals("10,6,5,42,7,5,6,10", executeFixture("syntax.hxs"));
+  }
+
+  static function testPermissions():Void
+  {
+    var fileSystem = new MemoryFileSystem({modRoot: "mods"});
+    addModFile(fileSystem, "mods/perm-tests/_polymod_meta.json",
+      '{"title":"Permission tests","description":"","author":"Polymod","api_version":"0.1.0","mod_version":"1.0.0","permissions":["clipboard"]}');
+    addModFile(fileSystem, "mods/perm-tests/_polymod_icon.png", "");
+    addFixture(fileSystem, "mods/perm-tests/data/PermissionStage.hxc", "PermissionStage.hxc");
+    Polymod.init({
+      modRoot: "mods",
+      dirs: ["perm-tests"],
+      framework: CUSTOM,
+      customBackend: tests.TestBackend,
+      customFilesystem: fileSystem,
+      useScriptedClasses: false,
+      skipDependencyChecks: true,
+      errorCallback: function(error) {}
+    });
+    var blocked:Array<String> = [];
+    #if sys
+    polymod.mods.ModPermissions.file = haxe.io.Path.join([Sys.getCwd(), "bin", "test-permissions.json"]);
+    if (sys.FileSystem.exists(polymod.mods.ModPermissions.file)) sys.FileSystem.deleteFile(polymod.mods.ModPermissions.file);
+    #end
+    polymod.mods.ModPermissions.reload();
+    polymod.mods.ModPermissions.guard("Math.sqrt", "clipboard");
+    polymod.mods.ModPermissions.guard("Math.floor", "network");
+    polymod.mods.ModPermissions.onBlocked = (mod, permission, target) -> blocked.push('$mod:$permission:$target');
+    polymod.mods.ModPermissions.enforce = true;
+    try
+    {
+      Polymod.registerAllScriptClasses();
+      var stage = ScriptedStage.scriptInit("tests.PermissionStage", "perm");
+      assertEquals(3, stage.update(3));
+      assertTrue(throws(() -> stage.update(1)), "A guarded class needs the permission");
+      assertEquals("perm-tests:clipboard:Math.sqrt", blocked[0]);
+      polymod.mods.ModPermissions.grant("perm-tests", "clipboard");
+      assertEquals(4, stage.update(1));
+      assertTrue(throws(() -> stage.update(2)), "A guarded field the mod never asked for stays blocked");
+      assertEquals("perm-tests:network:Math.floor", blocked[blocked.length - 1]);
+      polymod.mods.ModPermissions.deny("perm-tests", "clipboard");
+      assertTrue(throws(() -> stage.update(1)), "Denying takes effect on the next call");
+      polymod.mods.ModPermissions.enforce = false;
+      assertEquals(2, stage.update(2));
+      assertEquals(4, stage.update(1));
+      assertEquals("files", polymod.mods.ModPermissions.permissionFor("sys.io.File"));
+      assertEquals("network", polymod.mods.ModPermissions.permissionFor("sys.net.Socket"));
+      assertEquals("process", polymod.mods.ModPermissions.permissionFor("Sys", "command"));
+      assertEquals(null, polymod.mods.ModPermissions.permissionFor("Sys", "time"));
+    }
+    catch (e:Dynamic)
+    {
+      polymod.mods.ModPermissions.enforce = false;
+      polymod.mods.ModPermissions.unguard("Math.floor");
+      polymod.mods.ModPermissions.unguard("Math.sqrt");
+      Polymod.clearScripts();
+      throw e;
+    }
+    polymod.mods.ModPermissions.unguard("Math.floor");
+    polymod.mods.ModPermissions.unguard("Math.sqrt");
+    Polymod.clearScripts();
+  }
+
+  static function testConflicts():Void
+  {
+    var fileSystem = new MemoryFileSystem({modRoot: "mods"});
+    for (id in ["first", "second"])
+    {
+      addModFile(fileSystem, 'mods/$id/_polymod_meta.json', '{"title":"$id","description":"","author":"Polymod","api_version":"0.1.0","mod_version":"1.0.0"}');
+      addModFile(fileSystem, 'mods/$id/_polymod_icon.png', "");
+      addModFile(fileSystem, 'mods/$id/data/same.txt', "shared");
+      addModFile(fileSystem, 'mods/$id/data/diff.txt', 'from $id');
+      addModFile(fileSystem, 'mods/$id/data/Twin${id == "first" ? "" : "Copy"}.hxc', 'package tests;\nimport tests.Stage;\nclass TwinStage extends Stage {\n  public function new(id:String) { super(id); }\n  public override function update(amount:Int):Int { return ${id == "first" ? 1 : 2}; }\n}\n');
+    }
+    addModFile(fileSystem, "mods/second/data/only.txt", "x");
+    Polymod.init({
+      modRoot: "mods",
+      dirs: ["first", "second"],
+      framework: CUSTOM,
+      customBackend: tests.TestBackend,
+      customFilesystem: fileSystem,
+      useScriptedClasses: false,
+      skipDependencyChecks: true,
+      errorCallback: function(error) {}
+    });
+    Polymod.registerAllScriptClasses();
+    var list = polymod.mods.ModConflicts.conflicts(null, "data/", true);
+    var byFile:Map<String, polymod.mods.ModConflicts.ModFileConflict> = [for (c in list) c.file => c];
+    assertTrue(byFile.exists("data/same.txt") && byFile.exists("data/diff.txt") && !byFile.exists("data/only.txt"), "Conflicting files are listed");
+    assertEquals(true, byFile.get("data/same.txt").identical);
+    assertEquals(false, byFile.get("data/diff.txt").identical);
+    assertEquals("second", byFile.get("data/diff.txt").winner);
+    var real = [for (c in polymod.mods.ModConflicts.realConflicts(null, "data/")) c.file];
+    assertTrue(real.indexOf("data/diff.txt") >= 0 && real.indexOf("data/same.txt") < 0, "Identical copies are not real conflicts");
+    var classes = polymod.mods.ModConflicts.scriptClasses();
+    assertEquals(1, classes.length);
+    assertEquals("tests.TwinStage", classes[0].className);
+    assertEquals("first,second", classes[0].mods.join(","));
+    assertEquals("second", classes[0].winner);
+    assertTrue(polymod.mods.ModConflicts.summary(null, true).indexOf("script classes are defined more than once") >= 0, "Summary lists class conflicts");
+    Polymod.clearScripts();
+  }
+
+  static function throws(f:Void->Dynamic):Bool
+  {
+    var failed:Bool = false;
+    var previous = Polymod.onError;
+    Polymod.onError = function(error) if (error.severity == ERROR) failed = true;
+    try
+    {
+      var value:Dynamic = f();
+      failed = value == null || failed;
+    }
+    catch (_:Dynamic)
+    {
+      failed = true;
+    }
+    Polymod.onError = previous;
+    return failed;
   }
 
   static function testArrayIndexing():Void

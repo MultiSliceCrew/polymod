@@ -1370,8 +1370,8 @@ class PolymodScriptClass
       {
         reportError(err, fullyQualifiedName, fnName);
         // A script error occurred while executing the script function.
-        // Purge the function from the cache so it is not called again.
-        purgeFunction(fnName);
+        // Purge the function from the cache so it is not called again, unless a permission stopped it.
+        if (!_interp.takePermissionBlock()) purgeFunction(fnName);
       }
       catch (error)
       {

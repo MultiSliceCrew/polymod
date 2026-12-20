@@ -19,7 +19,11 @@ typedef ModPackMod =
   ?title:String,
   ?version:String,
   files:Int,
-  bytes:Float
+  bytes:Float,
+  /**
+   * SHA-256 of every file, by its path inside the mod folder.
+   */
+  ?hashes:haxe.DynamicAccess<String>
 }
 
 typedef ModPackManifest =
@@ -31,7 +35,28 @@ typedef ModPackManifest =
   created:Float,
   mods:Array<ModPackMod>,
   order:Array<String>,
-  ?enabled:Array<String>
+  ?enabled:Array<String>,
+  /**
+   * SHA-256 over every file path and hash of the pack. Publish it next to the download so players can compare.
+   */
+  ?digest:String
+}
+
+typedef ModPackVerifyResult =
+{
+  /**
+   * Every file is present and matches its hash, and nothing was added.
+   */
+  ok:Bool,
+  /**
+   * Whether the pack has hashes to check. Packs made before hashes were added can't be verified.
+   */
+  verified:Bool,
+  ?digest:String,
+  digestMatches:Bool,
+  missing:Array<String>,
+  corrupted:Array<String>,
+  unexpected:Array<String>
 }
 
 typedef ModPackInstallResult =
@@ -41,7 +66,11 @@ typedef ModPackInstallResult =
   replaced:Array<String>,
   skipped:Array<String>,
   files:Int,
-  errors:Array<String>
+  errors:Array<String>,
+  /**
+   * Mods that were not installed because a file was missing, changed or added after the pack was made.
+   */
+  ?rejected:Array<String>
 }
 
 /**
@@ -52,7 +81,12 @@ class ModPack
 {
   public static final MANIFEST:String = '_polymod_pack.json';
 
-  public static final FORMAT:Int = 1;
+  public static final FORMAT:Int = 2;
+
+  /**
+   * Refuse to install a mod whose files don't match the hashes in the pack.
+   */
+  public static var verifyOnInstall:Bool = true;
 
   /**
    * Writes the mods in `ids` (folder names inside `modRoot`) to a modpack zip, keeping their order.
@@ -76,6 +110,7 @@ class ModPack
       final meta:Dynamic = readMeta(dir);
       var files:Int = 0;
       var bytes:Float = 0;
+      final hashes:haxe.DynamicAccess<String> = {};
       for (relative in ModExporter.collect(dir, exclude))
       {
         final data:Null<Bytes> = try File.getBytes('$dir/$relative') catch (e:Dynamic) null;
@@ -85,6 +120,7 @@ class ModPack
           continue;
         }
         entries.add(makeEntry('$id/$relative', data, FileSystem.stat('$dir/$relative').mtime, compressLevel));
+        hashes.set(relative, hash(data));
         files++;
         bytes += data.length;
       }
@@ -95,7 +131,8 @@ class ModPack
         title: meta != null && meta.title != null ? Std.string(meta.title) : null,
         version: meta != null && meta.mod_version != null ? Std.string(meta.mod_version) : null,
         files: files,
-        bytes: bytes
+        bytes: bytes,
+        hashes: hashes
       });
     }
     final manifest:ModPackManifest = {
@@ -108,6 +145,7 @@ class ModPack
       order: [for (mod in mods) mod.id],
       enabled: enabled != null ? [for (id in enabled) if (ids.contains(id)) id] : null
     };
+    manifest.digest = digest(manifest);
     entries.push(makeEntry(MANIFEST, Bytes.ofString(Json.stringify(manifest, null, '  ')), Date.now(), compressLevel));
 
     final outFull:String = Path.normalize(FileSystem.absolutePath(outPath));
@@ -190,6 +228,12 @@ class ModPack
       wanted.set(folder, '$root/.${folder}.packing');
     }
 
+    final hashesByFolder:Map<String, haxe.DynamicAccess<String>> = [];
+    if (verifyOnInstall)
+      for (mod in manifest.mods)
+        if (mod.hashes != null && safeName(mod.folder) != null) hashesByFolder.set(safeName(mod.folder), mod.hashes);
+    final bad:Map<String, Bool> = [];
+    result.rejected = [];
     final names:Array<String> = [for (name in parser.centralDirectoryRecords.keys()) name];
     final work:Array<String> = [
       for (name in names)
@@ -207,8 +251,22 @@ class ModPack
       final target:String = '${wanted.get(folder)}/$inside';
       try
       {
+        final data:Bytes = readEntry(parser, name);
+        final expected:Null<haxe.DynamicAccess<String>> = hashesByFolder.get(folder);
+        if (expected != null)
+        {
+          final want:Null<String> = expected.get(inside);
+          if (want == null || hash(data) != want)
+          {
+            result.errors.push(want == null ? '$name was added to the pack after it was made' : '$name does not match its hash');
+            bad.set(folder, true);
+            done++;
+            if (onProgress != null) onProgress(done, work.length);
+            continue;
+          }
+        }
         makeFolder(Path.directory(target));
-        File.saveBytes(target, readEntry(parser, name));
+        File.saveBytes(target, data);
         result.files++;
       }
       catch (e:Dynamic)
@@ -219,9 +277,28 @@ class ModPack
       if (onProgress != null) onProgress(done, work.length);
     }
 
+    for (folder => expected in hashesByFolder)
+    {
+      if (!wanted.exists(folder)) continue;
+      for (relative in expected.keys())
+      {
+        if (!work.contains('$folder/$relative'))
+        {
+          result.errors.push('$folder/$relative is missing from the pack');
+          bad.set(folder, true);
+        }
+      }
+    }
     for (folder => staging in wanted)
     {
       final target:String = '$root/$folder';
+      if (bad.exists(folder))
+      {
+        if (FileSystem.exists(staging)) removeTree(staging);
+        result.rejected.push(folder);
+        result.replaced.remove(folder);
+        continue;
+      }
       if (!FileSystem.exists(staging))
       {
         result.errors.push('No files for $folder');
@@ -264,7 +341,8 @@ class ModPack
         title: item.title,
         version: item.version,
         files: item.files != null ? Std.int(item.files) : 0,
-        bytes: item.bytes != null ? item.bytes : 0
+        bytes: item.bytes != null ? item.bytes : 0,
+        hashes: item.hashes
       });
     }
     return {
@@ -275,8 +353,82 @@ class ModPack
       created: data.created != null ? data.created : 0,
       mods: mods,
       order: data.order != null ? [for (id in (data.order : Array<Dynamic>)) Std.string(id)] : [for (mod in mods) mod.id],
-      enabled: data.enabled != null ? [for (id in (data.enabled : Array<Dynamic>)) Std.string(id)] : null
+      enabled: data.enabled != null ? [for (id in (data.enabled : Array<Dynamic>)) Std.string(id)] : null,
+      digest: data.digest != null ? Std.string(data.digest) : null
     };
+  }
+
+  /**
+   * SHA-256 of a file's bytes as hex.
+   */
+  public static function hash(data:Bytes):String
+  {
+    return haxe.crypto.Sha256.make(data).toHex();
+  }
+
+  /**
+   * The digest of a manifest: SHA-256 over the sorted `folder/path:hash` lines of every mod. Null when it has no hashes.
+   */
+  public static function digest(manifest:ModPackManifest):Null<String>
+  {
+    final lines:Array<String> = [];
+    for (mod in manifest.mods)
+    {
+      if (mod.hashes == null) return null;
+      for (relative => value in mod.hashes)
+        lines.push('${mod.folder}/$relative:$value');
+    }
+    lines.sort((a, b) -> a < b ? -1 : (a > b ? 1 : 0));
+    return haxe.crypto.Sha256.encode(lines.join('\n'));
+  }
+
+  /**
+   * Checks every file of a modpack against the hashes in its manifest without installing it.
+   * `expectedDigest`, when given, is compared with the pack's digest, so a pack can be checked against the one its author published.
+   */
+  public static function verify(zipPath:String, ?expectedDigest:String):Null<ModPackVerifyResult>
+  {
+    final parser:Null<ZipParser> = open(zipPath);
+    if (parser == null) return null;
+    final manifest:Null<ModPackManifest> = readManifest(parser);
+    if (manifest == null) return null;
+    final result:ModPackVerifyResult = {
+      ok: true,
+      verified: true,
+      digest: digest(manifest),
+      digestMatches: true,
+      missing: [],
+      corrupted: [],
+      unexpected: []
+    };
+    if (result.digest == null)
+    {
+      result.verified = false;
+      result.ok = false;
+    }
+    if (manifest.digest != null && result.digest != manifest.digest) result.digestMatches = false;
+    if (expectedDigest != null && result.digest != expectedDigest.toLowerCase()) result.digestMatches = false;
+    final names:Array<String> = [for (name in parser.centralDirectoryRecords.keys()) if (!name.endsWith('/') && name != MANIFEST) name];
+    for (mod in manifest.mods)
+    {
+      if (mod.hashes == null) continue;
+      final prefix:String = '${mod.folder}/';
+      for (relative => expected in mod.hashes)
+      {
+        final name:String = prefix + relative;
+        if (!parser.centralDirectoryRecords.exists(name))
+        {
+          result.missing.push(name);
+          continue;
+        }
+        final data:Null<Bytes> = try readEntry(parser, name) catch (e:Dynamic) null;
+        if (data == null || hash(data) != expected) result.corrupted.push(name);
+      }
+      for (name in names)
+        if (name.startsWith(prefix) && !mod.hashes.exists(name.substr(prefix.length))) result.unexpected.push(name);
+    }
+    result.ok = result.verified && result.digestMatches && result.missing.length == 0 && result.corrupted.length == 0 && result.unexpected.length == 0;
+    return result;
   }
 
   static function readEntry(parser:ZipParser, name:String):Bytes

@@ -464,7 +464,6 @@ class Parser
         case TId(i):
           id = i;
         case TConst(c):
-          if (!allowJSON) unexpected(tk);
           switch (c)
           {
             case CString(s): id = s;
@@ -622,25 +621,21 @@ class Parser
               default:
             }
           case TConst(c):
-            if (allowJSON)
+            switch (c)
             {
-              switch (c)
-              {
-                case CString(_):
-                  var tk2 = token();
-                  push(tk2);
-                  push(tk);
-                  switch (tk2)
-                  {
-                    case TDoubleDot:
-                      return parseExprNext(parseObject(p1));
-                    default:
-                  }
-                default:
-                  push(tk);
-              }
+              case CString(_):
+                var tk2 = token();
+                push(tk2);
+                push(tk);
+                switch (tk2)
+                {
+                  case TDoubleDot:
+                    return parseExprNext(parseObject(p1));
+                  default:
+                }
+              default:
+                push(tk);
             }
-            else push(tk);
           default:
             push(tk);
         }
@@ -688,8 +683,16 @@ class Parser
             }
           }
           first = false;
-          push(tk);
-          a.push(parseExpr());
+          if (tk.match(TOp("...")))
+          {
+            var inner = parseExpr();
+            a.push(mk(EMeta(":spread", [], inner)));
+          }
+          else
+          {
+            push(tk);
+            a.push(parseExpr());
+          }
           tk = token();
         }
         if (a.length == 1 && a[0] != null) switch (expr(a[0]))
@@ -974,6 +977,8 @@ class Parser
       case "continue": mk(EContinue);
       case "else": unexpected(TId(id));
       case "inline":
+        if (maybe(TId("var"))) return parseStructure("var");
+        if (maybe(TId("final"))) return parseStructure("final");
         if (!maybe(TId("function"))) unexpected(TId("inline"));
         return parseStructure("function");
       case "function":
@@ -1640,7 +1645,17 @@ class Parser
     push(tk);
     while (true)
     {
-      args.push(parseExpr());
+      var first = token();
+      if (first.match(TOp("...")))
+      {
+        var inner = parseExpr();
+        args.push(mk(EMeta(":spread", [], inner)));
+      }
+      else
+      {
+        push(first);
+        args.push(parseExpr());
+      }
       tk = token();
       switch (tk)
       {
@@ -2924,6 +2939,7 @@ class Parser
           {
             char = readChar();
             if (char == "=".code) return TOp("??" + "=");
+            this.char = char;
             return TOp("??");
           }
           this.char = char;

@@ -59,6 +59,11 @@ class Interp
    * The origin each scripted class was parsed from, like `hscriptClass(scripts/foo.hxc)`.
    */
   public static final scriptClassOrigins:Map<String, String> = new Map<String, String>();
+
+  /**
+   * Script classes defined by more than one file, with every file in the order they were registered. The last one is used.
+   */
+  public static final scriptClassDuplicates:Map<String, Array<String>> = new Map<String, Array<String>>();
   private static var _scriptEnumDescriptors:SafeMap<EnumDecl> = new SafeMap<EnumDecl>();
   private static var _scriptTypedefs:Map<String, Bool> = new Map<String, Bool>();
 
@@ -136,6 +141,8 @@ class Interp
   var inTry:Bool;
   var declared:Array<{n:String, old:LocalVar}>;
   var returnValue:Dynamic;
+
+  var returning:Bool = false;
   #if hscriptPos
   var curExpr:Expr;
   #end
@@ -193,6 +200,7 @@ class Interp
   {
     if (defaultVariables.exists(cl))
     {
+      guardAccess(Type.getClassName(defaultVariables.get(cl)));
       return Type.createInstance(defaultVariables.get(cl), args);
     }
 
@@ -245,6 +253,7 @@ class Interp
         var cls = importedClass.cls;
         if (cls != null)
         {
+          guardAccess(Type.getClassName(cls));
           return Type.createInstance(cls, args);
         }
 
@@ -258,6 +267,7 @@ class Interp
       var ref = resolveDottedPath(cl);
       if (ref is Class)
       {
+        guardAccess(Type.getClassName(ref));
         return Type.createInstance(ref, args);
       }
       else if (ref is PolymodStaticAbstractReference)
@@ -400,6 +410,18 @@ class Interp
       return fcall_super(o, f, args);
     }
 
+    if (o != null && Reflect.isEnumValue(o))
+    {
+      switch (f)
+      {
+        case "getIndex": return Type.enumIndex(o);
+        case "getName": return Type.enumConstructor(o);
+        case "getParameters": return Type.enumParameters(o);
+        case "equals": return Type.enumEq(o, args[0]);
+        default:
+      }
+    }
+
     #if POLYMOD_STRICT_SYNTAX
     if (!checkPrivateAccess(o, f))
     {
@@ -454,6 +476,7 @@ class Interp
     }
     catch (e:Error)
     {
+      if (permissionBlocked) throw e;
       err = e;
       func = null;
     }
@@ -1105,6 +1128,7 @@ class Interp
     _scriptClassDescriptors.clear();
     _staticFieldDeclCache.clear();
     scriptClassOrigins.clear();
+    scriptClassDuplicates.clear();
     registryStamp++;
 
     _cachedDeprecatedTypes = [];
@@ -2078,12 +2102,21 @@ class Interp
 
   function exprReturn(e):Null<Dynamic>
   {
+    returning = false;
     try
     {
-      return expr(e);
+      var v:Dynamic = expr(e);
+      if (returning)
+      {
+        returning = false;
+        v = returnValue;
+        returnValue = null;
+      }
+      return v;
     }
     catch (e:Stop)
     {
+      if (!isStop(e)) throw e;
       switch (e)
       {
         case SBreak:
@@ -2091,6 +2124,7 @@ class Interp
         case SContinue:
           throw "Invalid continue";
         case SReturn:
+          returning = false;
           var v = returnValue;
           returnValue = null;
           return v;
@@ -2616,9 +2650,11 @@ class Interp
         return expr_EFunction(params, fexpr, name, ret);
 
       case EReturn(e):
-        // Resolve a return expression.
+        // Resolve a return expression. The enclosing blocks and loops stop when they see `returning`,
+        // which is much cheaper than unwinding with an exception on every call.
         returnValue = e == null ? null : expr(e);
-        throw SReturn;
+        returning = true;
+        return null;
 
       case EArray(e, index):
         // Resolve an array access.
@@ -2749,6 +2785,15 @@ class Interp
     {
       if (args == null) args = [];
 
+      if (params.length > 0 && params[params.length - 1].rest == true)
+      {
+        var fixed:Int = params.length - 1;
+        var rest:Array<Dynamic> = [];
+        for (i in fixed...args.length) rest.push(args[i]);
+        args = [for (i in 0...fixed) i < args.length ? args[i] : null];
+        args.push(rest);
+      }
+
       validateArgumentCount(params, args, name);
 
       // make sure mandatory args are forced
@@ -2861,7 +2906,7 @@ class Interp
         n: name,
         old: locals.get(name)
       });
-      var ref = {
+      var ref:LocalVar = {
         r: newFun
       };
       locals.set(name, ref);
@@ -2885,7 +2930,7 @@ class Interp
     }
     catch (e:Stop)
     {
-      // Continue to throw the original error.
+      if (!isStop(e)) return handleCatch(e, catchList, old, oldTry);
       inTry = oldTry;
       throw e;
     }
@@ -3171,7 +3216,14 @@ class Interp
         if (abs != null && abs.hasInlineFunction(f))
         {
           var args:Array<Dynamic> = [];
-          for (p in params) args.push(expr(p));
+          for (p in params)
+          {
+            switch (Tools.expr(p))
+            {
+              case EMeta(":spread", _, inner): pushSpread(args, expr(inner));
+              default: args.push(expr(p));
+            }
+          }
 
           return abs.callInlineFunction(this, params[0], f, args);
         }
@@ -3193,6 +3245,9 @@ class Interp
               continue;
             default:
           }
+        case EMeta(":spread", _, inner):
+          pushSpread(args, expr(inner));
+          continue;
         default:
       }
       args.push(expr(p));
@@ -3213,11 +3268,27 @@ class Interp
     }
   }
 
+  function pushSpread(args:Array<Dynamic>, value:Dynamic):Void
+  {
+    if (value == null) return;
+    if (value is Array)
+    {
+      for (item in (value : Array<Dynamic>)) args.push(item);
+      return;
+    }
+    var it = makeIterator(value);
+    while (it.hasNext()) args.push(it.next());
+  }
+
   @:noInline function expr_EBlock(exprs:Array<Expr>):Null<Dynamic>
   {
     var old = declared.length;
     var v = null;
-    for (e in exprs) v = expr(e);
+    for (e in exprs)
+    {
+      v = expr(e);
+      if (returning) break;
+    }
     restore(old);
     return v;
   }
@@ -3449,7 +3520,16 @@ class Interp
 
     if (hasMapElements) return expr_EMap(entries);
 
-    return [for (entry in entries) expr(entry)];
+    var result:Array<Dynamic> = [];
+    for (entry in entries)
+    {
+      switch (Tools.expr(entry))
+      {
+        case EMeta(":spread", _, inner): pushSpread(result, expr(inner));
+        default: result.push(expr(entry));
+      }
+    }
+    return result;
   }
 
   @:noInline function expr_EComprehension(body:Expr, isMap:Bool, ?typeHint:CType):Dynamic
@@ -3556,6 +3636,16 @@ class Interp
         if (isEnumValue)
         {
           if (ident == '_') return true;
+          if (!isScriptEnumValue)
+          {
+            var enumType = Type.getEnum(val);
+            if (enumType != null && Type.getEnumConstructs(enumType).indexOf(ident) >= 0)
+              return Type.enumConstructor(val) == ident && Type.enumParameters(val).length == 0;
+          }
+          else if (Std.string(val.value) == ident && (val.args == null || val.args.length == 0))
+          {
+            return true;
+          }
           // Resolve the enum value throws an error if it doesn't exist
           var enumValue = resolve(ident);
 
@@ -3645,9 +3735,21 @@ class Interp
           else
             enumParams = Type.enumParameters(val);
 
+          var knownByName:Bool = false;
+          if (!isScriptEnumValue)
+          {
+            switch (Tools.expr(e))
+            {
+              case EIdent(_):
+                var enumType = Type.getEnum(val);
+                knownByName = enumType != null && Type.getEnumConstructs(enumType).indexOf(constName) >= 0 && !variables.exists(constName) && !locals.exists(constName);
+              default:
+            }
+          }
+
           // We call a method to double-check that this is an enum, this should return the same value if so.
-          var enumValue:Dynamic = Reflect.callMethod(val, expr(e), enumParams);
-          if ((Reflect.isEnumValue(enumValue) && val == enumValue) || (enumValue is PolymodEnum.PolymodEnumValue && PolymodEnum.enumEq(val, enumValue)))
+          var enumValue:Dynamic = knownByName ? val : Reflect.callMethod(val, expr(e), enumParams);
+          if (knownByName || (Reflect.isEnumValue(enumValue) && val == enumValue) || (enumValue is PolymodEnum.PolymodEnumValue && PolymodEnum.enumEq(val, enumValue)))
           {
             var enumLocals:Map<String, LocalVar> = null;
 
@@ -3733,6 +3835,8 @@ class Interp
       case EBinop(op, e1, e2):
         inSwitchBinop = true;
 
+        if (op == '=>') curSwitchBinopValue = val;
+
         // Evaluate the binop expression to get the switch value.
         curSwitchBinopValue = evalSwitchBinop(e1);
 
@@ -3744,8 +3848,7 @@ class Interp
             case EIdent('_'):
               return true;
             default:
-              // We can actually just simply go back to using this since all other cases work well for this!
-              return evalSwitchCase(curSwitchBinopValue, valExpr);
+              return evalSwitchCase(curSwitchBinopValue, e2);
           }
         }
         else
@@ -3998,7 +4101,7 @@ class Interp
     do
     {
       checkLoopLimit(++count, start);
-      if (!loopRun(bodyFn)) break;
+      if (!loopRun(bodyFn) || returning) break;
     } while (isTrue(expr(econd)));
     restore(old);
   }
@@ -4011,7 +4114,7 @@ class Interp
     while (isTrue(expr(econd)))
     {
       checkLoopLimit(++count, start);
-      if (!loopRun(bodyFn)) break;
+      if (!loopRun(bodyFn) || returning) break;
     }
     restore(old);
   }
@@ -4078,7 +4181,7 @@ class Interp
       locals.set(n, {
         r: it.next()
       });
-      if (!loopRun(bodyFn)) break;
+      if (!loopRun(bodyFn) || returning) break;
     }
     restore(old);
   }
@@ -4107,7 +4210,7 @@ class Interp
       locals.set(vv, {
         r: v.value
       });
-      if (!loopRun(bodyFn)) break;
+      if (!loopRun(bodyFn) || returning) break;
     }
     restore(old);
   }
@@ -4121,6 +4224,7 @@ class Interp
     }
     catch (err:Stop)
     {
+      if (!isStop(err)) throw err;
       switch (err)
       {
         case SContinue:
@@ -4131,6 +4235,11 @@ class Interp
       }
     }
     return cont;
+  }
+
+  static inline function isStop(e:Dynamic):Bool
+  {
+    return Type.getEnum(e) == Stop;
   }
 
   inline function isMap(o:Dynamic):Bool
@@ -4414,7 +4523,167 @@ class Interp
     return false;
   }
 
+  static var fieldCacheGeneration:Int = -1;
+  static var staticFunctionCache:haxe.ds.ObjectMap<Dynamic, Map<String, Dynamic>> = new haxe.ds.ObjectMap();
+  static var allowedFieldCache:Map<String, Map<String, Bool>> = new Map();
+  #if target.threaded
+  static final fieldCacheMutex:sys.thread.Mutex = new sys.thread.Mutex();
+  #end
+
+  /**
+   * Static methods and allowed field names are cached after the first access, since the checks done on every
+   * access (blacklists, aliases, deprecation) can't change their answer until a blacklist or alias changes.
+   */
+  public static var cacheFieldAccess:Bool = true;
+
+  static inline function lockFieldCache():Void
+  {
+    #if target.threaded
+    fieldCacheMutex.acquire();
+    #end
+  }
+
+  static inline function unlockFieldCache():Void
+  {
+    #if target.threaded
+    fieldCacheMutex.release();
+    #end
+  }
+
+  static var scriptModIds:Map<String, String> = new Map();
+
+  static inline function syncFieldCache():Void
+  {
+    if (fieldCacheGeneration != PolymodScriptClass.blacklistGeneration)
+    {
+      staticFunctionCache = new haxe.ds.ObjectMap();
+      allowedFieldCache = new Map();
+      scriptModIds = new Map();
+      fieldCacheGeneration = PolymodScriptClass.blacklistGeneration;
+    }
+  }
+
+  /**
+   * Forget every cached field access, for example after changing what scripts may use without a blacklist call.
+   */
+  public static function clearFieldCache():Void
+  {
+    lockFieldCache();
+    staticFunctionCache = new haxe.ds.ObjectMap();
+    allowedFieldCache = new Map();
+    unlockFieldCache();
+  }
+
+  /**
+   * The id of the mod the running script came from, or null for the game's own scripts.
+   */
+  function currentModId():Null<String>
+  {
+    var decl:Null<ClassDecl> = getClassDecl();
+    if (decl == null) return null;
+    var name:String = Util.getFullyQualifiedName(decl);
+    lockFieldCache();
+    syncFieldCache();
+    var known:Null<String> = scriptModIds.get(name);
+    unlockFieldCache();
+    if (known != null) return known.length > 0 ? known : null;
+    var origin:Null<String> = scriptClassOrigins.get(name);
+    if (origin != null)
+    {
+      var open:Int = origin.indexOf('(');
+      if (open >= 0 && StringTools.endsWith(origin, ')')) origin = origin.substring(open + 1, origin.length - 1);
+    }
+    var modId:Null<String> = origin != null ? Polymod.getModIdOf(origin) : null;
+    lockFieldCache();
+    scriptModIds.set(name, modId ?? '');
+    unlockFieldCache();
+    return modId;
+  }
+
+  var permissionBlocked:Bool = false;
+
+  /**
+   * Whether the last error was a permission block, which clears the mark.
+   * A blocked function is kept, so it works as soon as the player grants the permission.
+   */
+  public function takePermissionBlock():Bool
+  {
+    var blocked:Bool = permissionBlocked;
+    permissionBlocked = false;
+    return blocked;
+  }
+
+  function guardAccess(className:String, ?field:String):Void
+  {
+    if (!polymod.mods.ModPermissions.enforce) return;
+    var permission:Null<String> = polymod.mods.ModPermissions.permissionFor(className, field);
+    if (permission == null) return;
+    var modId:Null<String> = currentModId();
+    if (polymod.mods.ModPermissions.check(modId, className, field)) return;
+    var target:String = field != null ? '$className.$field' : className;
+    permissionBlocked = true;
+    error(ECustom('The mod "$modId" needs the "$permission" permission to use $target'));
+  }
+
+  inline function isGuarded(className:String, f:String):Bool
+  {
+    return polymod.mods.ModPermissions.enforce && polymod.mods.ModPermissions.permissionFor(className, f) != null;
+  }
+
   function get(o:Dynamic, f:String):Null<Dynamic>
+  {
+    if (cacheFieldAccess && o != null && !inBypassAccessor && Std.isOfType(o, Class) && !isGuarded(Type.getClassName(o), f))
+    {
+      lockFieldCache();
+      syncFieldCache();
+      var byClass = staticFunctionCache.get(o);
+      var cached:Dynamic = byClass != null ? byClass.get(f) : null;
+      unlockFieldCache();
+      if (cached != null) return cached;
+      var value:Dynamic = getChecked(o, f);
+      if (value != null && Reflect.isFunction(value))
+      {
+        lockFieldCache();
+        syncFieldCache();
+        var target = staticFunctionCache.get(o);
+        if (target == null)
+        {
+          target = new Map();
+          staticFunctionCache.set(o, target);
+        }
+        target.set(f, value);
+        unlockFieldCache();
+      }
+      return value;
+    }
+    return getChecked(o, f);
+  }
+
+  inline function fieldKnownAllowed(cls:String, f:String):Bool
+  {
+    lockFieldCache();
+    syncFieldCache();
+    var known = allowedFieldCache.get(cls);
+    var allowed = known != null && known.exists(f);
+    unlockFieldCache();
+    return allowed;
+  }
+
+  function markFieldAllowed(cls:String, f:String):Void
+  {
+    lockFieldCache();
+    syncFieldCache();
+    var known = allowedFieldCache.get(cls);
+    if (known == null)
+    {
+      known = new Map();
+      allowedFieldCache.set(cls, known);
+    }
+    known.set(f, true);
+    unlockFieldCache();
+  }
+
+  function getChecked(o:Dynamic, f:String):Null<Dynamic>
   {
     if (o == null)
     {
@@ -4483,32 +4752,45 @@ class Interp
     }
     #end
 
-    // Check if the field is a blacklisted static field.
-    if (PolymodScriptClass.blacklistedStaticFields.exists(o) && PolymodScriptClass.blacklistedStaticFields.get(o).contains(f))
+    if (polymod.mods.ModPermissions.enforce)
     {
-      error(EBlacklistedField(f));
-      return null;
+      var guardName:String = Std.isOfType(o, Class) ? Type.getClassName(o) : oCls;
+      if (guardName != null && guardName.length > 0) guardAccess(guardName, f);
     }
 
-    // Check for script class blacklisted fields.
-    var oScriptCls:Null<String> = Util.getScriptClassName(o);
-    if (isBlacklistedScriptField(oScriptCls, f))
+    var cacheable:Bool = !isGuarded(oCls, f) && cacheFieldAccess && oCls.length > 0 && oCls != 'Object' && !Std.isOfType(o, Class) && !Std.isOfType(o, PolymodStaticClassReference)
+      && !Std.isOfType(o, PolymodScriptClass) && !Std.isOfType(o, String);
+    if (!cacheable || !fieldKnownAllowed(oCls, f))
     {
-      error(EBlacklistedField(f));
-      return null;
-    }
-
-    checkTypeForDeprecation(oScriptCls);
-    checkFieldForDeprecation(oScriptCls, f);
-
-    // If not, check if it is a blacklisted instance field.
-    if (oCls.length > 0 && oCls != 'Object')
-    {
-      if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls).contains(f))
+      // Check if the field is a blacklisted static field.
+      if (PolymodScriptClass.blacklistedStaticFields.exists(o) && PolymodScriptClass.blacklistedStaticFields.get(o).contains(f))
       {
         error(EBlacklistedField(f));
         return null;
       }
+
+      // Check for script class blacklisted fields.
+      var oScriptCls:Null<String> = Util.getScriptClassName(o);
+      if (isBlacklistedScriptField(oScriptCls, f))
+      {
+        error(EBlacklistedField(f));
+        return null;
+      }
+
+      checkTypeForDeprecation(oScriptCls);
+      checkFieldForDeprecation(oScriptCls, f);
+
+      // If not, check if it is a blacklisted instance field.
+      if (oCls.length > 0 && oCls != 'Object')
+      {
+        if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls).contains(f))
+        {
+          error(EBlacklistedField(f));
+          return null;
+        }
+      }
+
+      if (cacheable && oScriptCls == null) markFieldAllowed(oCls, f);
     }
 
     if (f == "new" && (o is Class || o is PolymodStaticClassReference))
@@ -5126,7 +5408,19 @@ class Interp
           };
           registerScriptClassBlacklist(classDecl);
           registerScriptClass(classDecl);
-          scriptClassOrigins.set(Util.getFullyQualifiedName(classDecl), origin);
+          var qualifiedName:String = Util.getFullyQualifiedName(classDecl);
+          var previousOrigin:Null<String> = scriptClassOrigins.get(qualifiedName);
+          if (previousOrigin != null && previousOrigin != origin)
+          {
+            var list:Null<Array<String>> = scriptClassDuplicates.get(qualifiedName);
+            if (list == null)
+            {
+              list = [previousOrigin];
+              scriptClassDuplicates.set(qualifiedName, list);
+            }
+            if (!list.contains(origin)) list.push(origin);
+          }
+          scriptClassOrigins.set(qualifiedName, origin);
         case DInterface(i):
           if (isImportFile) continue;
 
@@ -6641,11 +6935,12 @@ class Interp
   }
 }
 
-typedef LocalVar =
+@:structInit
+class LocalVar
 {
-  var r:Dynamic;
-  var ?isfinal:Bool;
-  var ?isstatic:Bool;
+  public var r:Dynamic;
+  public var isfinal:Null<Bool> = null;
+  public var isstatic:Null<Bool> = null;
 }
 private class ArrayIterator<T>
 {

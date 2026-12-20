@@ -1482,6 +1482,7 @@ class Polymod
   public static function removeImportAlias(importAlias:String):Void
   {
     PolymodScriptClass.importOverrides.remove(importAlias);
+    PolymodScriptClass.bumpBlacklistGeneration();
   }
 
   /**
@@ -1498,6 +1499,7 @@ class Polymod
     {
       fieldOverrides = new Map<String, {?aliasName:String, ?aliasClass:Class<Dynamic>}>();
       PolymodScriptClass.staticFieldOverrides.set(targetClass, fieldOverrides);
+      PolymodScriptClass.bumpBlacklistGeneration();
     }
 
     for (fieldName => fieldOverride in fields)
@@ -1522,6 +1524,7 @@ class Polymod
     {
       fieldOverrides = new Map<String, {?aliasName:String, ?aliasClass:Class<Dynamic>}>();
       PolymodScriptClass.staticFieldOverrides.set(targetClass, fieldOverrides);
+      PolymodScriptClass.bumpBlacklistGeneration();
     }
 
     fieldOverrides.set(fieldName, {
@@ -1542,6 +1545,7 @@ class Polymod
     if (fieldName == null)
     {
       PolymodScriptClass.staticFieldOverrides.remove(targetClass);
+      PolymodScriptClass.bumpBlacklistGeneration();
       return;
     }
 

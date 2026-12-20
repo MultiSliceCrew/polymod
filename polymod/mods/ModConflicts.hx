@@ -7,6 +7,19 @@ typedef ModFileConflict =
   var file:String;
   var mods:Array<String>;
   var winner:String;
+
+  /**
+   * Every mod ships the same bytes, so whichever wins changes nothing. Only filled when content was checked.
+   */
+  var ?identical:Bool;
+}
+
+typedef ModScriptClassConflict =
+{
+  var className:String;
+  var files:Array<String>;
+  var mods:Array<String>;
+  var winner:Null<String>;
 }
 
 typedef ModPatchInfo =
@@ -33,7 +46,10 @@ class ModConflicts
     return list.length == 0 ? null : list[list.length - 1];
   }
 
-  public static function conflicts(?mods:Array<String>, ?prefix:String):Array<ModFileConflict>
+  /**
+   * Files provided by more than one mod. With `checkContent`, each conflict also says whether the copies are identical.
+   */
+  public static function conflicts(?mods:Array<String>, ?prefix:String, checkContent:Bool = false):Array<ModFileConflict>
   {
     final owners:Map<String, Array<String>> = [];
     final order:Array<String> = [];
@@ -53,13 +69,69 @@ class ModConflicts
       }
     }
     order.sort((a, b) -> a < b ? -1 : (a > b ? 1 : 0));
-    return [
+    final result:Array<ModFileConflict> = [
       for (file in order)
       {
         final list:Array<String> = owners.get(file);
         if (list.length > 1) {file: file, mods: list, winner: list[list.length - 1]};
       }
     ];
+    if (checkContent)
+      for (conflict in result)
+        conflict.identical = sameContent(conflict.file, conflict.mods);
+    return result;
+  }
+
+  /**
+   * Conflicts where the copies differ, which are the ones that change what the player sees.
+   */
+  public static function realConflicts(?mods:Array<String>, ?prefix:String):Array<ModFileConflict>
+  {
+    return conflicts(mods, prefix, true).filter(conflict -> conflict.identical != true);
+  }
+
+  /**
+   * Script classes defined by more than one mod. Only the last one registered is used, so the others never run.
+   */
+  public static function scriptClasses():Array<ModScriptClassConflict>
+  {
+    final result:Array<ModScriptClassConflict> = [];
+    final names:Array<String> = [for (name in polymod.hscript._internal.Interp.scriptClassDuplicates.keys()) name];
+    names.sort((a, b) -> a < b ? -1 : (a > b ? 1 : 0));
+    for (name in names)
+    {
+      final files:Array<String> = [for (origin in polymod.hscript._internal.Interp.scriptClassDuplicates.get(name)) unwrapOrigin(origin)];
+      final owners:Array<String> = [];
+      for (file in files)
+      {
+        final id:Null<String> = Polymod.getModIdOf(file);
+        owners.push(id ?? 'game');
+      }
+      result.push({className: name, files: files, mods: owners, winner: owners.length > 0 ? owners[owners.length - 1] : null});
+    }
+    return result;
+  }
+
+  static function sameContent(file:String, mods:Array<String>):Bool
+  {
+    final fileSystem:Null<polymod.fs.PolymodFileSystem.IFileSystem> = try Polymod.getFileSystem() catch (_:Dynamic) null;
+    if (fileSystem == null) return false;
+    var first:Null<String> = null;
+    for (id in mods)
+    {
+      final bytes:Null<haxe.io.Bytes> = try fileSystem.getFileBytesByModId(file, id) catch (_:Dynamic) null;
+      if (bytes == null) return false;
+      final digest:String = haxe.crypto.Sha1.make(bytes).toHex();
+      if (first == null) first = digest;
+      else if (first != digest) return false;
+    }
+    return first != null;
+  }
+
+  static function unwrapOrigin(origin:String):String
+  {
+    final open:Int = origin.indexOf('(');
+    return open >= 0 && StringTools.endsWith(origin, ')') ? origin.substring(open + 1, origin.length - 1) : origin;
   }
 
   public static function patches(?mods:Array<String>):Array<ModPatchInfo>
@@ -97,13 +169,24 @@ class ModConflicts
     return conflicts(mods).filter(conflict -> conflict.winner == modId);
   }
 
-  public static function summary(?mods:Array<String>):String
+  public static function summary(?mods:Array<String>, checkContent:Bool = false):String
   {
-    final list:Array<ModFileConflict> = conflicts(mods);
-    if (list.length == 0) return 'No file conflicts between mods.';
-    final lines:Array<String> = ['${list.length} files are provided by more than one mod:'];
-    for (conflict in list)
-      lines.push('  ${conflict.file}: ${conflict.mods.join(" < ")} (uses ${conflict.winner})');
+    final list:Array<ModFileConflict> = conflicts(mods, null, checkContent);
+    final classes:Array<ModScriptClassConflict> = mods == null ? scriptClasses() : [];
+    if (list.length == 0 && classes.length == 0) return 'No file conflicts between mods.';
+    final lines:Array<String> = [];
+    if (list.length > 0)
+    {
+      lines.push('${list.length} files are provided by more than one mod:');
+      for (conflict in list)
+        lines.push('  ${conflict.file}: ${conflict.mods.join(" < ")} (uses ${conflict.winner})' + (conflict.identical == true ? ', identical' : ''));
+    }
+    if (classes.length > 0)
+    {
+      lines.push('${classes.length} script classes are defined more than once:');
+      for (conflict in classes)
+        lines.push('  ${conflict.className}: ${conflict.mods.join(" < ")} (uses ${conflict.winner})');
+    }
     return lines.join('\n');
   }
 

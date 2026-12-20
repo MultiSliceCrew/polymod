@@ -1,0 +1,9 @@
+var out = [];
+out.push(switch (haxe.ds.Option.Some(4)) { case Some(v): v; case None: -1; });
+out.push(switch (haxe.ds.Option.None) { case Some(_): 1; case None: 2; });
+out.push(switch ('7') { case Std.parseInt(_) => n: n + 1; });
+out.push(switch (5) { case v if (v > 3): 'big'; case _: 'small'; });
+out.push(switch ([1, 2]) { case [a, b]: a + b; case _: 0; });
+out.push(haxe.ds.Option.Some(1).getIndex());
+out.push(haxe.ds.Option.None.getName());
+out.join(',');

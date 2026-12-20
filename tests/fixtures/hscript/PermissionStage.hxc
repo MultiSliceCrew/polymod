@@ -1,0 +1,14 @@
+package tests;
+import tests.Stage;
+
+class PermissionStage extends Stage {
+  public function new(stageId:String) {
+    super(stageId);
+  }
+
+  public override function update(amount:Int):Int {
+    if (amount == 1) return Math.sqrt(16);
+    if (amount == 2) return Math.floor(2.5);
+    return Math.abs(-3);
+  }
+}
