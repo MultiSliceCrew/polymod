@@ -1926,8 +1926,15 @@ class Interp
     return maxLoopSeconds > 0 ? haxe.Timer.stamp() : 0;
   }
 
+  /**
+   * Set from any thread to stop every running script loop with an error, for example by a freeze watchdog.
+   * The game clears it once it runs normally again.
+   */
+  public static var abortRequested:Bool = false;
+
   inline function checkLoopLimit(count:Int, start:Float = 0):Void
   {
+    if (abortRequested && count & 63 == 0) error(ECustom('Loop stopped because the game stopped responding'));
     if (maxLoopIterations > 0 && count > maxLoopIterations) error(ECustom('Loop stopped after $maxLoopIterations iterations'));
     if (maxLoopSeconds > 0 && count & 255 == 0 && haxe.Timer.stamp() - start > maxLoopSeconds) error(ECustom('Loop stopped after running for $maxLoopSeconds seconds'));
   }
