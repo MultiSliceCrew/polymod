@@ -1001,6 +1001,7 @@ class Parser
         mk(EReturn(e), p1, if (e == null) tokenMax else pmax(e));
       case "new":
         var a = new Array();
+        var typeParams:Array<CType> = [];
         a.push(getIdent());
         while (true)
         {
@@ -1012,7 +1013,7 @@ class Parser
             case TOp("<"):
               if (allowTypes)
               {
-                var params = [];
+                var params = typeParams;
                 while (true)
                 {
                   params.push(parseType());
@@ -1041,7 +1042,16 @@ class Parser
           }
         }
         var args = parseExprList(TPClose);
-        mk(ENew(a.join("."), args), p1);
+        var className:String = a.join(".");
+        if ((className == "Map" || className == "haxe.ds.Map") && args.length == 0)
+        {
+          var keyType:CType = typeParams.length > 0 ? typeParams[0] : CTPath(["String"]);
+          mk(ECheckType(mk(EArrayDecl([]), p1), CTPath(["Map"], [keyType, typeParams.length > 1 ? typeParams[1] : CTPath(["Dynamic"])])), p1);
+        }
+        else
+        {
+          mk(ENew(className, args), p1);
+        }
       case "throw":
         var e = parseExpr();
         mk(EThrow(e), p1, pmax(e));
@@ -1403,8 +1413,31 @@ class Parser
     return args;
   }
 
+  function skipTypeParams():Void
+  {
+    if (!maybe(TOp("<"))) return;
+
+    var depth:Int = 1;
+    while (depth > 0)
+    {
+      var tk = token();
+      switch (tk)
+      {
+        case TOp(op) if (op.charCodeAt(0) == "<".code):
+          depth += op.length;
+        case TOp(op) if (op.charCodeAt(0) == ">".code):
+          depth -= op.length;
+        case TEof:
+          unexpected(tk);
+          break;
+        default:
+      }
+    }
+  }
+
   function parseFunctionDecl()
   {
+    skipTypeParams();
     ensure(TPOpen);
     var args = parseFunctionArgs();
     var ret = null;
@@ -1720,7 +1753,7 @@ class Parser
 
   function parseParams()
   {
-    if (maybe(TOp("<"))) error(EInvalidOp("Unsupported class type parameters"), currentPos, currentPos);
+    skipTypeParams();
     return {};
   }
 
@@ -2250,6 +2283,7 @@ class Parser
 
             var name = getIdent();
             checkName(name, id);
+            skipTypeParams();
             ensure(TPOpen);
             var args = parseFunctionArgs();
             var ret = null;

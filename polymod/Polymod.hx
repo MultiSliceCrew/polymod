@@ -1232,6 +1232,76 @@ class Polymod
   /**
    * Loads all script classes (`.hxc` files) and registers any classes they provide.
    */
+  /**
+   * How long the last parallel parse of script classes took, in milliseconds.
+   */
+  public static var lastPreparseMs(default, null):Float = 0;
+
+  /**
+   * Parses many script classes at the same time on worker threads, filling the parse cache so that
+   * registering them afterwards does not parse again. Scripts with errors are left for the normal
+   * registration, which reports the error.
+   */
+  static function preparseScripts(paths:Array<String>):Void
+  {
+    #if target.threaded
+    var threads:Int = PolymodConfig.scriptParseThreads;
+    if (threads <= 0) threads = cpuCount();
+    if (threads <= 1 || paths.length < 4 || !polymod.hscript._internal.ModuleParseCache.enabled) return;
+    if (threads > paths.length) threads = paths.length;
+
+    var started:Float = haxe.Timer.stamp();
+    if (polymod.hscript._internal.Parser.preprocessorValues == null) return;
+    var jobs:Array<{path:String, body:String}> = [];
+    for (path in paths)
+    {
+      var body:Null<String> = try Polymod.assetLibrary.getText(path) catch (e:Dynamic) null;
+      if (body != null) jobs.push({path: path, body: body});
+    }
+
+    var next:Int = 0;
+    var lock = new sys.thread.Mutex();
+    var done = new sys.thread.Lock();
+
+    for (i in 0...threads)
+    {
+      sys.thread.Thread.create(function():Void
+      {
+        while (true)
+        {
+          lock.acquire();
+          var index:Int = next++;
+          lock.release();
+          if (index >= jobs.length) break;
+
+          var job = jobs[index];
+          try
+          {
+            polymod.hscript._internal.ModuleParseCache.parse(job.body, 'hscriptClass(${job.path})');
+          }
+          catch (e:Dynamic) {}
+        }
+        done.release();
+      });
+    }
+
+    for (i in 0...threads)
+      done.wait();
+
+    lastPreparseMs = (haxe.Timer.stamp() - started) * 1000;
+    #end
+  }
+
+  static function cpuCount():Int
+  {
+    #if (target.threaded && sys)
+    var value:Null<String> = Sys.getEnv("NUMBER_OF_PROCESSORS");
+    var parsed:Null<Int> = value != null ? Std.parseInt(value) : null;
+    if (parsed != null && parsed > 0) return Std.int(Math.min(parsed, 8));
+    #end
+    return 4;
+  }
+
   public static function registerAllScriptClasses():Map<String, Bool>
   {
     Polymod.info(SCRIPT_PARSE_START, 'Parsing script classes...');
@@ -1243,6 +1313,11 @@ class Polymod
       // Go through each script and parse any classes in them.
       var potentialScripts:Array<String> = Polymod.assetLibrary.list(TEXT);
       var libraryIds:Array<String> = Polymod.assetLibrary.listLibraries();
+
+      preparseScripts([
+        for (textPath in potentialScripts)
+          if (PolymodConfig.scriptClassExt.exists(ext -> textPath.endsWith(ext)) && Polymod.assetLibrary.exists(textPath)) textPath
+      ]);
 
       for (textPath in potentialScripts)
       {

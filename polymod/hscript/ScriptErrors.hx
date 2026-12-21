@@ -9,6 +9,11 @@ typedef ScriptErrorEntry =
   var count:Int;
   var firstTime:Float;
   var lastTime:Float;
+
+  /**
+   * Advice for the modder from `ScriptErrorHints`, when there is any.
+   */
+  var ?hint:String;
 }
 
 class ScriptErrors
@@ -50,7 +55,8 @@ class ScriptErrors
         message: message,
         count: 1,
         firstTime: now,
-        lastTime: now
+        lastTime: now,
+        hint: ScriptErrorHints.hint(message)
       };
       entries.push(entry);
       while (entries.length > maxEntries)
@@ -88,7 +94,8 @@ class ScriptErrors
   public static function describe(entry:ScriptErrorEntry):String
   {
     final firstLine:String = entry.message.split('\n')[0];
-    return '${entry.className}.${entry.functionName}()#${entry.line}${entry.count > 1 ? ' (x${entry.count})' : ''}: $firstLine';
+    final hint:String = entry.hint != null ? '\n  Hint: ${entry.hint}' : '';
+    return '${entry.className}.${entry.functionName}()#${entry.line}${entry.count > 1 ? ' (x${entry.count})' : ''}: $firstLine$hint';
   }
 
   public static function report(limit:Int = 10):String

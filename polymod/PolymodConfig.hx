@@ -159,6 +159,12 @@ class PolymodConfig
   /**
    * Extensions an image request may also be served from, in order. When a mod has `foo.jpg` and the game asks for `foo.png`, the mod's file is used.
    */
+  /**
+   * How many threads parse script classes at the same time while mods load. `0` picks one per CPU core,
+   * `1` parses on the main thread only. Only on targets with threads.
+   */
+  public static var scriptParseThreads:Int = 0;
+
   public static var imageAliases:Array<String> = [];
 
   public static var variantRoot:String = '_variants';

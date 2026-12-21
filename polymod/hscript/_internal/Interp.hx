@@ -2659,7 +2659,8 @@ class Interp
       case EReturn(e):
         // Resolve a return expression. The enclosing blocks and loops stop when they see `returning`,
         // which is much cheaper than unwinding with an exception on every call.
-        returnValue = e == null ? null : expr(e);
+        var value:Dynamic = e == null ? null : expr(e);
+        if (!returning) returnValue = value;
         returning = true;
         return null;
 
@@ -2709,8 +2710,8 @@ class Interp
         // Resolve @:metadata attached to an expression.
         return expr_EMeta(name, args, e);
 
-      case ECheckType(ei, _type):
-        return expr(ei);
+      case ECheckType(ei, type):
+        return exprWithType(ei, type);
 
       case EForGen(it, e):
         return expr_EForGen(it, e);
@@ -4148,6 +4149,11 @@ class Interp
     {
       v = new ArrayIterator(v);
     }
+    else if (Std.isOfType(v, IntIterator))
+    {
+      var range:IntIterator = v;
+      v = new IntRangeIterator(@:privateAccess range.min, @:privateAccess range.max);
+    }
     if (v.hasNext == null || v.next == null)
     {
       error(EInvalidIterator(v));
@@ -4179,6 +4185,21 @@ class Interp
       n: n,
       old: locals.get(n)
     });
+
+    switch (Tools.expr(it))
+    {
+      case EBinop('...', eMin, eMax):
+        var from:Dynamic = expr(eMin);
+        var to:Dynamic = expr(eMax);
+        if (Std.isOfType(from, Int) && Std.isOfType(to, Int))
+        {
+          intRangeLoop(n, from, to, bodyFn);
+          restore(old);
+          return;
+        }
+      default:
+    }
+
     var it = makeIterator(expr(it));
     var count:Int = 0;
     var start:Float = loopStart();
@@ -4191,6 +4212,22 @@ class Interp
       if (!loopRun(bodyFn) || returning) break;
     }
     restore(old);
+  }
+
+  function intRangeLoop(n:String, from:Int, to:Int, bodyFn:Void->Void):Void
+  {
+    var count:Int = 0;
+    var start:Float = loopStart();
+    var i:Int = from;
+    while (i < to)
+    {
+      checkLoopLimit(++count, start);
+      locals.set(n, {
+        r: i
+      });
+      i++;
+      if (!loopRun(bodyFn) || returning) break;
+    }
   }
 
   function forKeyValueLoop(vk:String, vv:String, it:Expr, bodyFn:Void->Void):Void
@@ -6977,4 +7014,26 @@ typedef ScriptProfileEntry =
   var calls:Int;
   var totalTime:Float;
   var maxTime:Float;
+}
+
+private class IntRangeIterator
+{
+  var current:Int;
+  var end:Int;
+
+  public function new(start:Int, end:Int)
+  {
+    this.current = start;
+    this.end = end;
+  }
+
+  public function hasNext():Bool
+  {
+    return current < end;
+  }
+
+  public function next():Int
+  {
+    return current++;
+  }
 }

@@ -613,6 +613,9 @@ class PolymodScriptClass
     catch (err:Expr.Error)
     {
       var errLine:String = #if hscriptPos '${err.line}' #else '#???' #end;
+      var frame:String = #if hscriptPos '\n' + polymod.hscript.ScriptErrorHints.codeFrame(scriptBody, err.line) #else '' #end;
+      var parseHint:Null<String> = polymod.hscript.ScriptErrorHints.hint(Printer.errorToString(err, false));
+      if (parseHint != null) frame += 'Hint: $parseHint';
       #if hscriptPos
       switch (err.e)
       #else
@@ -621,7 +624,7 @@ class PolymodScriptClass
       {
         case EUnexpected(s):
           Polymod.error(SCRIPT_PARSE_FAILED,
-            'Error while parsing function ${path}#${errLine}: EUnexpected' + '\n' + 'Unexpected token "${s}", is there invalid syntax on this line?',
+            'Error while parsing function ${path}#${errLine}: EUnexpected' + '\n' + 'Unexpected token "${s}", is there invalid syntax on this line?' + frame,
             SCRIPT_RUNTIME);
           return false;
         case EClassUnresolvedSuperclass(cls, reason):
@@ -634,7 +637,7 @@ class PolymodScriptClass
             'Error while parsing function ${path}#${errLine}: EInvalidAccessorCombination' + '\n' + 'Invalid modifier combination: ${accessors.join(' + ')}', SCRIPT_RUNTIME);
             return false;
         default:
-          Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}#${errLine}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
+          Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}#${errLine}: ' + '\n' + 'An unknown error occurred: ${err}' + frame, SCRIPT_RUNTIME);
           return false;
       }
     }
@@ -1342,8 +1345,9 @@ class PolymodScriptClass
     Interp.lastErrorStack = null;
     if (stack != null && stack.length > 0) message += '\nScript stack:\n' + stack;
 
-    polymod.hscript.ScriptErrors.add(className, fnName, errLine, message);
-    Polymod.error(SCRIPT_RUNTIME_EXCEPTION, 'Error while executing function ${className}.${fnName}()#${errLine}: ' + '\n' + message, SCRIPT_RUNTIME);
+    var entry = polymod.hscript.ScriptErrors.add(className, fnName, errLine, message);
+    var hintText:String = entry.hint != null ? '\nHint: ${entry.hint}' : '';
+    Polymod.error(SCRIPT_RUNTIME_EXCEPTION, 'Error while executing function ${className}.${fnName}()#${errLine}: ' + '\n' + message + hintText, SCRIPT_RUNTIME);
   }
 
   public function callFunction(fnName:String, ?args:Array<Dynamic>):Null<Dynamic>

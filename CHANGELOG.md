@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- `polymod.hscript.ScriptErrorHints` adds advice to script errors: "did you mean" for unknown variables and classes (from the default imports, import aliases and `extraNames`), what to do with null references, missing fields, blocked classes, syntax errors, final fields and bad loops. Every `ScriptErrors` entry has a `hint`, runtime errors print it, and parse errors also show the lines around the error with `codeFrame`.
+- Script classes are parsed on several threads before they are registered (`PolymodConfig.scriptParseThreads`, `0` for one per core), so mods with many scripts load faster. `Polymod.lastPreparseMs` tells how long it took.
+- `polymod.mods.ModLiveSwitch` tells whether a mod change can be applied while the game runs or needs a restart (compiled scripts, native files, `startupFolders` or `"restartRequired": "true"` in the metadata), explains why, and applies it with the game's reload.
+- Generic type parameters in script functions and classes (`function f<T>(x:T):T`, `class Box<T>`) are accepted and ignored, as in other dynamic targets.
+- `new Map<K, V>()` and `new Map()` in scripts make a real map of the right key type.
+- `for (i in a...b)` loops run without making an iterator object, which is faster and also works on targets where `IntIterator` methods are inlined away.
+
+## Fixed
+- An arrow function with a block body that used `return` (`(x) -> { return x * 2; }`) returned `null`.
 - Mod permissions are now enforced in scripts when `ModPermissions.enforce` is on. Guarded classes and fields (files, process, network and clipboard by default, change them with `guard` and `unguard`) need the matching permission from the mod that owns the script, and a blocked use is reported with the mod, the permission and the target, and sent to `ModPermissions.onBlocked`. `permissionFor` tells which permission a class or field needs.
 - Mod packages (format 2) store a SHA-256 hash for every file and a digest of the whole package. `ModPack.verify` checks a package, and `install` rejects a mod with missing, changed or extra files when `verifyOnInstall` is on.
 - `ModConflicts` marks file conflicts with identical content (`checkContent`), lists only the real ones with `realConflicts`, and reports scripted classes defined by more than one script with `scriptClasses()`, also in `summary`.
