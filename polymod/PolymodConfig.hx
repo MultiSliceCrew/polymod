@@ -165,6 +165,22 @@ class PolymodConfig
    */
   public static var scriptParseThreads:Int = 0;
 
+  /**
+   * Folder where parsed scripts are saved, so later starts skip parsing scripts that did not change.
+   * `null` (the default) turns it off. Only on targets with a file system.
+   */
+  public static var scriptCacheFolder(get, set):Null<String>;
+
+  static function get_scriptCacheFolder():Null<String>
+  {
+    return polymod.hscript._internal.ModuleParseCache.diskFolder;
+  }
+
+  static function set_scriptCacheFolder(value:Null<String>):Null<String>
+  {
+    return polymod.hscript._internal.ModuleParseCache.diskFolder = value;
+  }
+
   public static var imageAliases:Array<String> = [];
 
   public static var variantRoot:String = '_variants';

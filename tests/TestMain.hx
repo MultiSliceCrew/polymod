@@ -28,6 +28,10 @@ class TestMain
     run("redirects, variants and settings", testRedirectsAndVariants);
     run("mod permissions", testPermissions);
     run("mod conflicts", testConflicts);
+    run("script linter", testLinter);
+    #if sys
+    run("parse cache on disk", testDiskParseCache);
+    #end
 
     println('$passed/${passed + failed.length} tests passed');
 
@@ -156,6 +160,112 @@ class TestMain
     polymod.mods.ModPermissions.unguard("Math.floor");
     polymod.mods.ModPermissions.unguard("Math.sqrt");
     Polymod.clearScripts();
+  }
+
+  #if sys
+  static function testDiskParseCache():Void
+  {
+    var cache = polymod.hscript._internal.ModuleParseCache;
+    var folder = haxe.io.Path.join([Sys.getCwd(), 'bin', 'ast-cache-test']);
+    cache.diskFolder = folder;
+    cache.clearDisk();
+    cache.clear();
+    cache.resetStats();
+    var source = 'package cached; class Cached { var hp:Int = 3; function hit(n) { return hp -= n; } }';
+    var first = cache.parse(source, 'Cached.hxc');
+    assertEquals(1, cache.stats().diskWrites);
+    cache.clear();
+    var second = cache.parse(source, 'Cached.hxc');
+    assertEquals(1, cache.stats().diskHits);
+    assertEquals(canonical(first), canonical(second));
+    cache.clear();
+    cache.parse(source + ' ', 'Cached.hxc');
+    assertEquals(2, cache.stats().diskWrites);
+    assertTrue(cache.pruneDisk(-1) >= 2, 'prune');
+    cache.diskFolder = null;
+    cache.clear();
+  }
+  #end
+
+  static function canonical(value:Dynamic):String
+  {
+    if (value == null) return 'null';
+    if (Std.isOfType(value, Array)) return '[' + [for (item in (value : Array<Dynamic>)) canonical(item)].join(',') + ']';
+    if (Std.isOfType(value, String) || Std.isOfType(value, Float) || Std.isOfType(value, Bool)) return Std.string(value);
+    if (Reflect.isEnumValue(value)) return Type.enumConstructor(value) + '(' + [for (param in Type.enumParameters(value)) canonical(param)].join(',') + ')';
+    if (Std.isOfType(value, haxe.Constraints.IMap))
+    {
+      var map:haxe.Constraints.IMap<Dynamic, Dynamic> = value;
+      var keys = [for (key in map.keys()) Std.string(key)];
+      keys.sort(Reflect.compare);
+      return '{' + [for (key in keys) key].join(',') + '}';
+    }
+    var fields = Reflect.fields(value);
+    fields.sort(Reflect.compare);
+    return '{' + [for (field in fields) field + ':' + canonical(Reflect.field(value, field))].join(',') + '}';
+  }
+
+  static function testLinter():Void
+  {
+    var issues = polymod.hscript.ScriptLinter.lintScript('
+      var score = 0;
+      var unused = 5;
+      function hit(amount) {
+        scroe += amount;
+        return score;
+        trace("never");
+      }
+      final limit = 3;
+      limit = 4;
+      if (score = 2) trace(score);
+      break;
+      var obj = {a: 1, a: 2};
+      score = score;
+      switch (hit(1)) {
+        case 1: trace("one");
+        case other: trace(other);
+      }
+      for (i in 0...3) trace(i);
+      for (k => v in ["x" => 1]) trace(k + v);
+      try { hit(2); } catch (e:Dynamic) { trace(e); }
+      var made = new Missing();
+      trace(made, obj);
+    ', 'lint.hxs');
+    var text = polymod.hscript.ScriptLinter.describe(issues, 'lint.hxs');
+    for (expected in [
+      '"unused" is never used',
+      '"scroe" is not defined (did you mean "score"?)',
+      'this code never runs',
+      'cannot assign to the final variable "limit"',
+      'an assignment is used as a condition',
+      '"break" is not inside a loop',
+      'the key "a" appears twice',
+      'this assigns a value to itself',
+      'the class "Missing" is not imported'
+    ])
+      assertTrue(text.indexOf(expected) >= 0, 'missing lint: ' + expected + '\n' + text);
+    for (unexpected in ['"other" is not defined', '"i" is not defined', '"k" is not defined', '"e" is not defined', '"amount"'])
+      assertTrue(text.indexOf(unexpected) < 0, 'false lint: ' + unexpected + '\n' + text);
+
+    var moduleIssues = polymod.hscript.ScriptLinter.lintModule('
+      package mods;
+      import tests.Stage;
+      import haxe.ds.StringMap;
+      class Linted extends Stage {
+        var count:Int = 0;
+        public function new() { super(); }
+        function tick(elapsed:Float) {
+          count += 1;
+          var left = remaining();
+          return left;
+        }
+        function remaining() return 10 - count;
+      }
+    ', 'Linted.hxc');
+    var moduleText = polymod.hscript.ScriptLinter.describe(moduleIssues, 'Linted.hxc');
+    assertTrue(moduleText.indexOf('the import "StringMap" is never used') >= 0, 'unused import\n' + moduleText);
+    assertTrue(moduleText.indexOf('not defined') < 0, 'module false positive\n' + moduleText);
+    assertTrue(polymod.hscript.ScriptLinter.lintScript('var x = ;', 'bad.hxs')[0].severity == ERROR, 'syntax error');
   }
 
   static function testConflicts():Void
