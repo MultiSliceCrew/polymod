@@ -11,9 +11,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Generic type parameters in script functions and classes (`function f<T>(x:T):T`, `class Box<T>`) are accepted and ignored, as in other dynamic targets.
 - `new Map<K, V>()` and `new Map()` in scripts make a real map of the right key type.
 - `for (i in a...b)` loops run without making an iterator object, which is faster and also works on targets where `IntIterator` methods are inlined away.
-
-## Fixed
-- An arrow function with a block body that used `return` (`(x) -> { return x * 2; }`) returned `null`.
 - Mod permissions are now enforced in scripts when `ModPermissions.enforce` is on. Guarded classes and fields (files, process, network and clipboard by default, change them with `guard` and `unguard`) need the matching permission from the mod that owns the script, and a blocked use is reported with the mod, the permission and the target, and sent to `ModPermissions.onBlocked`. `permissionFor` tells which permission a class or field needs.
 - Mod packages (format 2) store a SHA-256 hash for every file and a digest of the whole package. `ModPack.verify` checks a package, and `install` rejects a mod with missing, changed or extra files when `verifyOnInstall` is on.
 - `ModConflicts` marks file conflicts with identical content (`checkContent`), lists only the real ones with `realConflicts`, and reports scripted classes defined by more than one script with `scriptClasses()`, also in `summary`.
@@ -39,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
 - `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
+- An arrow function with a block body that used `return` (`(x) -> { return x * 2; }`) returned `null`.
 - On C++, a script error thrown inside a function, loop or `try` was caught as a `return`, `break` or `continue` and could be lost.
 - `??` no longer swallows the character after it.
 - `IntIterator` is always kept, so `for (i in 0...n)` works in projects built with dead code elimination.
