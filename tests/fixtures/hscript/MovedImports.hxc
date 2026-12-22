@@ -1,0 +1,16 @@
+package tests;
+
+import tests.old.MovedTools;
+import tests.old.MovedTools.MovedHelper;
+import tests.old.MovedTools.MovedMood;
+import tests.old.MovedTools.MovedSize;
+import tests.old.MovedTools.level;
+
+class MovedImports extends tests.old.MovedStage
+{
+  public function check():String
+  {
+    var helper = new MovedHelper(MovedTools.twice(4));
+    return helper.value + ',' + MovedSize.BIG + ',' + MovedMood.HAPPY + ',' + level + ',' + tests.old.MovedTools.twice(3);
+  }
+}

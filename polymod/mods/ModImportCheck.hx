@@ -43,6 +43,7 @@ class ModImportCheck
   {
     for (prefix in ignoredPrefixes)
       if (path.startsWith(prefix)) return true;
+    path = PolymodScriptClass.redirectPath(path);
     final parts:Array<String> = path.split('.');
     final candidates:Array<String> = [path];
     if (parts.length > 2) candidates.push(parts.slice(0, -2).concat([parts[parts.length - 1]]).join('.'));

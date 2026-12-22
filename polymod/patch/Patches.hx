@@ -329,6 +329,7 @@ class Patches
 
   static function findSlot(className:String, field:String, owner:String):Null<PatchSlot>
   {
+    className = polymod.hscript._internal.PolymodScriptClass.redirectPath(className);
     for (slot in active)
       if (slot.className == className && slot.field == field) return slot;
 

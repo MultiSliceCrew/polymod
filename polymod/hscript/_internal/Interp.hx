@@ -4048,6 +4048,8 @@ class Interp
    */
   function resolveDottedPath(path:String):Null<Dynamic>
   {
+    path = PolymodScriptClass.redirectPath(path);
+
     if (PolymodScriptClass.importOverrides.exists(path))
     {
       if (PolymodScriptClass.backwardsCompatibilityImports.exists(path))
@@ -5232,6 +5234,13 @@ class Interp
         case DPackage(path):
           pkg = path;
         case DImport(path, star, name):
+          if (path.length > 1)
+          {
+            var redirected:String = PolymodScriptClass.redirectPath(path.join('.'));
+            // A moved file may also have a new name, scripts still expect the one they imported.
+            if (!star && name == null) name = path[path.length - 1];
+            path = redirected.split('.');
+          }
           if (star)
           {
             if (path.length == 0) continue; // Disallow wildcards imports with no package.
@@ -5367,6 +5376,7 @@ class Interp
             imports.set(importedClass.name, importedClass);
           }
         case DUsing(path):
+          if (path.length > 1) path = PolymodScriptClass.redirectPath(path.join('.')).split('.');
           var clsName = path.join('.');
 
           if (usings.exists(clsName))
@@ -6174,7 +6184,7 @@ class Interp
       // Templates are ignored completely since there's no type checking in HScript.
       if (superClassPath.indexOf('<') != -1) superClassPath = superClassPath.split('<')[0];
 
-      var fullPath:String = cls.imports.get(superClassPath)?.fullPath ?? superClassPath;
+      var fullPath:String = cls.imports.get(superClassPath)?.fullPath ?? PolymodScriptClass.redirectPath(superClassPath);
 
       var clsExtend = PolymodScriptClass.importOverrides.get(fullPath) ?? PolymodScriptClass.classTypedefs.get(fullPath) ?? Type.resolveClass(fullPath);
 
@@ -6265,6 +6275,14 @@ class Interp
   {
     var pack:String = wildcardImport.fullPath;
     var classesToImport:Array<String> = [];
+    var movedNames:Map<String, String> = [];
+
+    for (oldName => newPath in PolymodScriptClass.redirectsInPackage(pack))
+    {
+      if (classesToImport.contains(newPath)) continue;
+      classesToImport.push(newPath);
+      movedNames.set(newPath, oldName);
+    }
 
     if (PolymodScriptClass.baseClassesByPackage.exists(pack) && pack != 'polymod' && !pack.startsWith('polymod.'))
       classesToImport = classesToImport.concat(PolymodScriptClass.baseClassesByPackage.get(pack));
@@ -6409,7 +6427,7 @@ class Interp
       {
         if (clsName.endsWith('_Impl_')) continue; // Exclude implementation classes.
 
-        var name:String = clsName.substr(pack.length + 1);
+        var name:String = movedNames.get(clsName) ?? clsName.substr(pack.length + 1);
         if (importList.exists(name))
         {
           if (importList.get(name) == null)
@@ -6426,7 +6444,7 @@ class Interp
         var classImport:ClassImport =
         {
           name: name,
-          pkg: pack.split('.'),
+          pkg: movedNames.exists(clsName) ? clsName.split('.').slice(0, -1) : pack.split('.'),
           fullPath: clsName,
           cls: null,
           abs: null,
@@ -6614,6 +6632,7 @@ class Interp
     }
     catch (e:Dynamic)
     {
+      name = PolymodScriptClass.redirectPath(name);
       resolved = Type.resolveClass(name);
       if (resolved == null) resolved = Type.resolveEnum(name);
     }

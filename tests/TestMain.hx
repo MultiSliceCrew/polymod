@@ -25,6 +25,7 @@ class TestMain
     run("invalid syntax", testInvalidSyntax);
     run("script asset loading and cache", testScriptAssetLoading);
     run("HScriptedClass integration", testScriptedClass);
+    run("moved modules", testMovedModules);
     run("redirects, variants and settings", testRedirectsAndVariants);
     run("mod permissions", testPermissions);
     run("mod conflicts", testConflicts);
@@ -555,6 +556,83 @@ class TestMain
       Polymod.onError = previousErrorCallback;
       throw error;
     }
+  }
+
+  static function testMovedModules():Void
+  {
+    // Keep the moved types in the build.
+    var kept:Array<Dynamic> = [tests.moved.MovedTools, tests.moved.MovedTools.MovedHelper, tests.moved.MovedTools.MovedMood, tests.moved.MovedStage.MovedSecret];
+    assertEquals(4, kept.length);
+
+    Polymod.blacklistImport("tests.old.MovedSecret");
+    Polymod.addModuleRedirect("tests.old.MovedTools", "tests.moved.MovedTools");
+    Polymod.addModuleRedirect("tests.old.MovedStage", "tests.moved.MovedStage");
+    Polymod.addModuleRedirect("tests.old.MovedSecret", "tests.moved.MovedSecret");
+
+    assertEquals("tests.moved.MovedTools.MovedHelper", Polymod.resolveModulePath("tests.old.MovedTools.MovedHelper"));
+    assertEquals("tests.old.MovedToolsets", Polymod.resolveModulePath("tests.old.MovedToolsets"));
+    assertEquals("tests.old", Polymod.resolveModulePath("tests.old"));
+
+    var fileSystem = new MemoryFileSystem({modRoot: "mods"});
+    addModFile(fileSystem, "mods/moved-tests/_polymod_meta.json",
+      '{"title":"Moved","description":"Moved modules","author":"Polymod","api_version":"0.1.0","mod_version":"1.0.0"}');
+    addModFile(fileSystem, "mods/moved-tests/_polymod_icon.png", "");
+    for (name in ["MovedImports", "MovedWildcard", "MovedBlocked"])
+      addFixture(fileSystem, 'mods/moved-tests/data/$name.hxc', '$name.hxc');
+
+    var polymodErrors:Array<String> = [];
+    var previousErrorCallback = Polymod.onError;
+    Polymod.init({
+      modRoot: "mods",
+      dirs: ["moved-tests"],
+      framework: CUSTOM,
+      customBackend: tests.TestBackend,
+      customFilesystem: fileSystem,
+      useScriptedClasses: false,
+      skipDependencyChecks: true,
+      errorCallback: function(error) {
+        if (error.severity == ERROR) polymodErrors.push(error.message);
+      }
+    });
+
+    var results:Array<String> = [];
+    var failure:Dynamic = null;
+    try
+    {
+      Polymod.registerAllScriptClasses();
+      for (name in ["MovedImports", "MovedWildcard"])
+      {
+        var stage = tests.moved.MovedStage.scriptInit('tests.$name', "moved");
+        assertTrue(stage != null, '$name should instantiate: ${polymodErrors.join("; ")}');
+        results.push(Reflect.callMethod(stage, Reflect.field(stage, "scriptCall"), ["check", []]));
+      }
+      assertEquals(0, polymodErrors.length);
+
+      var blocked:Dynamic = null;
+      try
+      {
+        var stage = tests.moved.MovedStage.scriptInit("tests.MovedBlocked", "moved");
+        if (stage != null) blocked = Reflect.callMethod(stage, Reflect.field(stage, "scriptCall"), ["check", []]);
+      }
+      catch (_:Dynamic) {}
+      assertTrue(blocked != "secret", "A blacklist set on the old path should hold after the class moved");
+      assertTrue(polymodErrors.length > 0, "Using a blacklisted class should be reported");
+    }
+    catch (error:Dynamic)
+    {
+      failure = error;
+    }
+
+    Polymod.clearScripts();
+    Polymod.onError = previousErrorCallback;
+    for (name in ["MovedTools", "MovedStage", "MovedSecret"])
+      Polymod.removeModuleRedirect('tests.old.$name');
+    Polymod.removeImportAlias("tests.old.MovedSecret");
+    Polymod.removeImportAlias("tests.moved.MovedSecret");
+    if (failure != null) throw failure;
+
+    assertEquals("8,9,HAPPY,5,6", results[0]);
+    assertEquals("20", results[1]);
   }
 
   static function addModFile(fileSystem:MemoryFileSystem, path:String, content:String):Void

@@ -42,6 +42,61 @@ class PolymodScriptClass
    */
   public static final importOverrides:Map<String, Class<Dynamic>> = new Map<String, Class<Dynamic>>();
 
+  /**
+   * Modules and classes that moved to another package, as `old path -> new path`.
+   */
+  public static final moduleRedirects:Map<String, String> = new Map<String, String>();
+
+  static var hasModuleRedirects:Bool = false;
+
+  public static function addModuleRedirect(oldPath:String, newPath:String):Void
+  {
+    if (oldPath == newPath) return;
+    moduleRedirects.set(oldPath, newPath);
+    hasModuleRedirects = true;
+
+    // Rules set on the old path, such as a blacklisted class, have to hold for the new one.
+    if (importOverrides.exists(oldPath) && !importOverrides.exists(newPath)) importOverrides.set(newPath, importOverrides.get(oldPath));
+    bumpBlacklistGeneration();
+  }
+
+  public static function removeModuleRedirect(oldPath:String):Void
+  {
+    moduleRedirects.remove(oldPath);
+    hasModuleRedirects = moduleRedirects.keys().hasNext();
+    bumpBlacklistGeneration();
+  }
+
+  /**
+   * Where a class path points to after modules moved. Types inside a moved module and fields of a moved class follow it.
+   */
+  public static function redirectPath(path:String):String
+  {
+    if (!hasModuleRedirects || path == null) return path;
+
+    var end:Int = path.length;
+    while (end > 0)
+    {
+      var target:Null<String> = moduleRedirects.get(end == path.length ? path : path.substr(0, end));
+      if (target != null) return end == path.length ? target : target + path.substr(end);
+      end = path.lastIndexOf('.', end - 1);
+    }
+    return path;
+  }
+
+  /**
+   * The moved modules that used to be in a package, as `old name -> new path`.
+   */
+  public static function redirectsInPackage(pack:String):Map<String, String>
+  {
+    var result:Map<String, String> = [];
+    if (!hasModuleRedirects) return result;
+    for (oldPath => newPath in moduleRedirects)
+      if (oldPath.length > pack.length && oldPath.lastIndexOf('.') == pack.length && StringTools.startsWith(oldPath, pack))
+        result.set(oldPath.substr(pack.length + 1), newPath);
+    return result;
+  }
+
   #if POLYMOD_WHITE_LIST
   /**
    * only explicitly whitelisted import paths are allowed.

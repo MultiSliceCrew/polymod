@@ -1544,6 +1544,7 @@ class Polymod
    */
   public static function addImportAlias(importAlias:String, importClass:Class<Dynamic>):Void
   {
+    importAlias = PolymodScriptClass.redirectPath(importAlias);
     if (PolymodScriptClass.importOverrides.exists(importAlias) && PolymodScriptClass.importOverrides.get(importAlias) == importClass) return;
 
     PolymodScriptClass.importOverrides.set(importAlias, importClass);
@@ -1556,8 +1557,37 @@ class Polymod
    */
   public static function removeImportAlias(importAlias:String):Void
   {
-    PolymodScriptClass.importOverrides.remove(importAlias);
+    PolymodScriptClass.importOverrides.remove(PolymodScriptClass.redirectPath(importAlias));
     PolymodScriptClass.bumpBlacklistGeneration();
+  }
+
+  /**
+   * Keeps scripts working after a source file moved to another package.
+   * Unlike `addImportAlias`, which points to one class, this covers everything in the file: classes, abstracts, enums,
+   * typedefs, the other types declared in it, static field imports and `import package.*`.
+   * Aliases and blacklists set on either path hold for both.
+   * @param oldPath The path scripts used before, like `funkin.util.MathUtil`.
+   * @param newPath The path the file has now, like `funkin.util.math.MathUtil`.
+   */
+  public static function addModuleRedirect(oldPath:String, newPath:String):Void
+  {
+    PolymodScriptClass.addModuleRedirect(oldPath, newPath);
+  }
+
+  /**
+   * Remove a redirect previously defined by `addModuleRedirect()`.
+   */
+  public static function removeModuleRedirect(oldPath:String):Void
+  {
+    PolymodScriptClass.removeModuleRedirect(oldPath);
+  }
+
+  /**
+   * The path a class has now, following `addModuleRedirect()`. Paths that did not move come back as they are.
+   */
+  public static function resolveModulePath(path:String):String
+  {
+    return PolymodScriptClass.redirectPath(path);
   }
 
   /**

@@ -239,7 +239,7 @@ class ScriptLinter
       default: null;
     }
     if (name == null) return false;
-    var cls:Null<Class<Dynamic>> = Type.resolveClass(name);
+    var cls:Null<Class<Dynamic>> = Type.resolveClass(polymod.hscript._internal.PolymodScriptClass.redirectPath(name));
     if (cls == null)
     {
       final short:String = name.split('.').pop();
@@ -570,7 +570,7 @@ class ScriptLinter
         final short:String = cls.split('.').pop();
         final imported = imports.get(short);
         if (imported != null) imported.used = true;
-        else if (checkUnknown && !known.exists(short) && !known.exists(cls) #if !macro && Type.resolveClass(cls) == null #end)
+        else if (checkUnknown && !known.exists(short) && !known.exists(cls) #if !macro && Type.resolveClass(polymod.hscript._internal.PolymodScriptClass.redirectPath(cls)) == null #end)
         {
           final suggestion:Null<String> = ScriptErrorHints.suggest(short, [for (key in known.keys()) key]);
           warn(line, 'the class "$cls" is not imported or does not exist', suggestion != null ? 'did you mean "$suggestion"?' : null);

@@ -332,8 +332,8 @@ class ScriptPreheater
         continue;
       }
       var nativeClass:Null<Class<Dynamic>> = imported == null ? null : imported.cls;
-      if (nativeClass == null) nativeClass = PolymodScriptClass.importOverrides.get(superPath);
-      if (nativeClass == null) nativeClass = Type.resolveClass(superPath);
+      if (nativeClass == null) nativeClass = PolymodScriptClass.importOverrides.get(PolymodScriptClass.redirectPath(superPath));
+      if (nativeClass == null) nativeClass = Type.resolveClass(PolymodScriptClass.redirectPath(superPath));
       if (nativeClass == null) nativeClass = Type.resolveClass(fullPath);
       if (nativeClass == null) return true;
       while (nativeClass != null)

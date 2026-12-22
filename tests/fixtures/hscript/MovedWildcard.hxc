@@ -1,0 +1,11 @@
+package tests;
+
+import tests.old.*;
+
+class MovedWildcard extends tests.old.MovedStage
+{
+  public function check():String
+  {
+    return '' + MovedTools.twice(10);
+  }
+}

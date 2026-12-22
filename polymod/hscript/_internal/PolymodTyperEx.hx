@@ -49,6 +49,7 @@ class PolymodTyperEx extends Typer
 
   override function resolveType(path:String):Null<Dynamic>
   {
+    path = PolymodScriptClass.redirectPath(path);
     if (blacklistImports.contains(path)) moduleError('"${path}" is a blacklisted type');
     path = aliasPaths.get(path) ?? path;
 
@@ -61,7 +62,7 @@ class PolymodTyperEx extends Typer
         switch (imp)
         {
           case CTPath(path, null):
-            var path:String = path.join('.');
+            var path:String = PolymodScriptClass.redirectPath(path.join('.'));
             if (blacklistImports.contains(path)) moduleError('"${path}" is a blacklisted type');
             path = aliasPaths.get(path) ?? path;
             var type:Null<Dynamic> = null;
@@ -77,7 +78,7 @@ class PolymodTyperEx extends Typer
 
       for (pack in everythingImports)
       {
-        var path:String = pack.concat([path]).join('.');
+        var path:String = PolymodScriptClass.redirectPath(pack.concat([path]).join('.'));
         if (blacklistImports.contains(path)) moduleError('"${path}" is a blacklisted type');
         path = aliasPaths.get(path) ?? path;
         var type:Null<Dynamic> = null;
