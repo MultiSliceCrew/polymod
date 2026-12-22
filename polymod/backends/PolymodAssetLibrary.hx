@@ -196,8 +196,193 @@ class PolymodAssetLibrary
     return null;
   }
 
+  public var conditionalFolders(default, null):Map<String, Array<ConditionalFolder>> = [];
+
+  public var activeFolders(default, null):Map<String, Array<String>> = [];
+
+  var activeFolderCount:Int = 0;
+
+  var conditionsReady:Bool = false;
+
+  final replacements:Map<String, Array<String>> = [];
+
+  inline function hasOverlays():Bool
+  {
+    return activeFolderCount > 0 || PolymodConfig.variants.length > 0;
+  }
+
+  function loadConditions(modDir:String, files:Array<String>):Void
+  {
+    final folders:Array<ConditionalFolder> = [];
+    final path:String = Util.pathJoin(modDir, PolymodConfig.conditionsFile);
+    if (cachedFileSystemExists(path))
+    {
+      final data:Dynamic = polymod.format.JsonTolerant.tryParse(fileSystem.getFileContent(path));
+      if (data == null || !Reflect.isObject(data)) Polymod.warning(MOD_LOAD_FAILED, 'Could not read the conditions of $modDir, the file is not valid JSON.');
+      else
+      {
+        for (key in Reflect.fields(data))
+        {
+          final folder:String = Path.removeTrailingSlashes(Util.cleanSlashes(key));
+          if (folder.length > 0) folders.push({folder: folder, condition: Reflect.field(data, key), files: []});
+        }
+      }
+    }
+
+    final compat:String = PolymodConfig.compatFolder + '/';
+    for (file in files)
+    {
+      if (!file.startsWith(compat)) continue;
+      final slash:Int = file.indexOf('/', compat.length);
+      if (slash == -1) continue;
+      final folder:String = file.substr(0, slash);
+      if (Lambda.exists(folders, entry -> entry.folder == folder)) continue;
+      folders.push({folder: folder, condition: 'mod:' + folder.substr(compat.length), files: []});
+    }
+
+    if (folders.length > 0) conditionalFolders.set(modDir, folders);
+  }
+
+  function conditionalFolderOf(modDir:String, file:String):Null<ConditionalFolder>
+  {
+    final folders:Null<Array<ConditionalFolder>> = conditionalFolders.get(modDir);
+    if (folders == null) return null;
+    var found:Null<ConditionalFolder> = null;
+    for (entry in folders)
+      if (file.startsWith(entry.folder + '/') && (found == null || entry.folder.length > found.folder.length)) found = entry;
+    return found;
+  }
+
+  function isFolderActive(modDir:String, entry:ConditionalFolder):Bool
+  {
+    try
+    {
+      final index:Int = modDirs.indexOf(modDir);
+      return polymod.mods.ModConditions.check(entry.condition, index >= 0 ? modIds[index] : null);
+    }
+    catch (e:Dynamic)
+    {
+      Polymod.warning(MOD_LOAD_FAILED, 'The folder "${entry.folder}" of $modDir was left out: $e');
+      return false;
+    }
+  }
+
+  public function refreshConditions():Bool
+  {
+    final wasReady:Bool = conditionsReady;
+    conditionsReady = true;
+    if (!conditionalFolders.keys().hasNext()) return false;
+
+    final next:Map<String, Array<String>> = [];
+    var count:Int = 0;
+    var changed:Bool = false;
+    for (modDir => folders in conditionalFolders)
+    {
+      final active:Array<String> = [for (entry in folders) if (isFolderActive(modDir, entry)) entry.folder];
+      count += active.length;
+      next.set(modDir, active);
+      if ((activeFolders.get(modDir) ?? []).join('|') != active.join('|')) changed = true;
+    }
+    if (!changed) return false;
+
+    activeFolders = next;
+    activeFolderCount = count;
+    if (wasReady)
+    {
+      clearCaches();
+      init();
+      resolveReplacements();
+    }
+    textCache.clear();
+    for (modDir => folders in conditionalFolders)
+    {
+      final active:Array<String> = activeFolders.get(modDir) ?? [];
+      for (entry in folders)
+      {
+        if (!active.contains(entry.folder)) continue;
+        for (file in entry.files)
+        {
+          if (Util.isMergeOrAppend(file) || assetTypes.exists(file)) continue;
+          assetTypes.set(file, getAssetType(Path.extension(file).toLowerCase()));
+          typeLibraries.get('default').push(file);
+        }
+      }
+    }
+    buildAllFilesCache();
+    return true;
+  }
+
+  public function resolveReplacements():Void
+  {
+    final wanted:Map<String, Bool> = [];
+    for (files in replacements)
+      for (file in files) wanted.set(replacementName(file), true);
+    if (!wanted.keys().hasNext()) return;
+
+    final candidates:Map<String, Array<String>> = [];
+    for (id in backend.list(null))
+    {
+      final colon:Int = id.indexOf(':');
+      final stripped:String = stripAssetsPrefix(colon > 0 ? id.substr(colon + 1) : id);
+      if (stripped.startsWith('_')) continue;
+      final name:String = replacementName(stripped);
+      if (!wanted.exists(name)) continue;
+      if (!candidates.exists(name)) candidates.set(name, []);
+      final list:Array<String> = candidates.get(name);
+      if (!list.contains(stripped)) list.push(stripped);
+    }
+
+    for (modDir => files in replacements)
+    {
+      for (file in files)
+      {
+        final path:String = file.substr(PolymodConfig.replaceFolder.length + 1);
+        final extension:String = Path.extension(path).toLowerCase();
+        final image:Bool = getAssetType(extension) == IMAGE;
+        final end:String = '/' + (image ? Path.withoutExtension(path) : path).toLowerCase();
+        final targets:Array<String> = [];
+        for (id in candidates.get(replacementName(file)) ?? [])
+        {
+          if (image != (getAssetType(Path.extension(id).toLowerCase()) == IMAGE)) continue;
+          if (!('/' + (image ? Path.withoutExtension(id) : id).toLowerCase()).endsWith(end)) continue;
+          final target:String = image ? Path.withoutExtension(id) + '.' + extension : id;
+          if (!targets.contains(target)) targets.push(target);
+        }
+
+        if (targets.length == 0)
+          Polymod.warning(MOD_LOAD_FAILED, 'Nothing in the game is called "$path", so $modDir/$file replaces nothing.');
+        else if (targets.length > 1)
+          Polymod.warning(MOD_LOAD_FAILED,
+            '$modDir/$file could replace ${targets.length} files. Put it in a folder with the same name as one of theirs: ${targets.slice(0, 5).join(', ')}');
+        else
+        {
+          if (!redirects.exists(modDir)) redirects.set(modDir, []);
+          redirects.get(modDir).set(targets[0], file);
+          redirectCount++;
+          assetTypes.set(targets[0], getAssetType(extension));
+        }
+      }
+    }
+  }
+
+  function replacementName(file:String):String
+  {
+    final name:String = Path.withoutDirectory(file).toLowerCase();
+    return getAssetType(Path.extension(name)) == IMAGE ? Path.withoutExtension(name) : name;
+  }
+
   function variantPath(modDir:String, stripped:String):Null<String>
   {
+    final folders:Null<Array<String>> = activeFolderCount > 0 ? activeFolders.get(modDir) : null;
+    if (folders != null)
+    {
+      var f:Int = folders.length;
+      while (f-- > 0)
+      {
+        final path:String = Util.pathJoin(modDir, Util.pathJoin(folders[f], stripped));
+        if (cachedFileSystemExists(path)) return path;
+      }
+    }
     final list:Array<String> = PolymodConfig.variants;
     var i:Int = list.length;
     while (i-- > 0)
@@ -345,6 +530,7 @@ class PolymodAssetLibrary
     if (backendToUse.init(params.frameworkParams))
     {
       // Initialization successful.
+      backendToUse.polymodLibrary.resolveReplacements();
       return backendToUse.polymodLibrary;
     }
     else
@@ -376,9 +562,9 @@ class PolymodAssetLibrary
     for (id in ids)
     {
       var stripped:String = stripAssetsPrefix(unscope(id));
-      textCache.remove(id);
-      textCache.remove(prependAssetsPrefix(stripped));
-      textCache.remove(stripped);
+      forgetText(id);
+      forgetText(prependAssetsPrefix(stripped));
+      forgetText(stripped);
       for (dir in modDirs)
         fileExistsCache.remove(Util.pathJoin(dir, stripped));
       fileExistsCache.remove(stripped);
@@ -393,6 +579,7 @@ class PolymodAssetLibrary
         redirectCount = 0;
         for (dir in modDirs)
           loadRedirects(dir);
+        resolveReplacements();
         break;
       }
     }
@@ -403,6 +590,95 @@ class PolymodAssetLibrary
       assetTypeCache.clear();
       allFilesCache = null;
     }
+  }
+
+  final extendedBy:SafeMap<Array<String>> = new SafeMap<Array<String>>();
+
+  #if target.threaded
+  final extendingChains:sys.thread.Tls<Array<String>> = new sys.thread.Tls<Array<String>>();
+  #else
+  final extendingChain:Array<String> = [];
+  #end
+
+  function currentChain():Array<String>
+  {
+    #if target.threaded
+    if (extendingChains.value == null) extendingChains.value = [];
+    return extendingChains.value;
+    #else
+    return extendingChain;
+    #end
+  }
+
+  function forgetText(id:String):Void
+  {
+    textCache.remove(id);
+    textCache.remove(PolymodConfig.mergeFolder + id);
+    final children:Null<Array<String>> = extendedBy.get(id);
+    if (children == null) return;
+    extendedBy.remove(id);
+    for (child in children)
+      forgetText(child);
+  }
+
+  function extendText(id:String, text:String):String
+  {
+    if (!PolymodConfig.jsonExtends || !polymod.format.JsonExtends.mayExtend(text, id)) return text;
+
+    final rest:String = id.substr(id.indexOf(':') + 1);
+    final stripped:String = stripAssetsPrefix(rest);
+    final head:String = id.substr(0, id.length - stripped.length);
+    final format:Null<polymod.format.BaseParseFormat> = parseRules.get(stripped) ?? parseRules.get('json') ?? parseRules.get('.json');
+    if (format == null) return text;
+
+    final extending:Array<String> = currentChain();
+    if (extending.contains(id))
+    {
+      Polymod.warning(ASSET_MERGE_FAILED, 'These files extend each other in a circle: ${extending.concat([id]).join(' -> ')}');
+      return text;
+    }
+    extending.push(id);
+    var result:String = text;
+    try
+    {
+      result = polymod.format.JsonExtends.apply(text, stripped, parent ->
+      {
+        final parentId:String = head + parent;
+        if (extending.contains(parentId))
+        {
+          Polymod.warning(ASSET_MERGE_FAILED, 'These files extend each other in a circle: ${extending.concat([parentId]).join(' -> ')}');
+          return null;
+        }
+        if (!extendedBy.exists(parentId)) extendedBy.set(parentId, []);
+        final children:Array<String> = extendedBy.get(parentId);
+        if (!children.contains(id)) children.push(id);
+        if (backend.exists(parentId)) return getText(parentId);
+        Polymod.warning(ASSET_MERGE_FAILED, '$stripped extends "$parent", which does not exist.');
+        return null;
+      }, (base, patch) -> format.merge(base, patch, stripped));
+    }
+    catch (e:Dynamic)
+    {
+      Polymod.warning(ASSET_MERGE_FAILED, 'Could not extend $id: $e');
+    }
+    extending.remove(id);
+    return result;
+  }
+
+  function mergeConditionalText(id:String, text:String, index:Int):String
+  {
+    final folders:Null<Array<String>> = activeFolders.get(modDirs[index]);
+    if (folders == null) return text;
+    final stripped:String = stripAssetsPrefix(id.substr(id.indexOf(':') + 1));
+    for (folder in folders)
+    {
+      final root:String = Util.pathJoin(modDirs[index], folder);
+      final mergePath:String = Util.pathJoin(root, Util.pathJoin(PolymodConfig.mergeFolder, stripped));
+      if (cachedFileSystemExists(mergePath)) text = Util.mergeText(text, stripped, modIds[index], (_, _) -> fileSystem.getFileContent(mergePath), parseRules);
+      final appendPath:String = Util.pathJoin(root, Util.pathJoin(PolymodConfig.appendFolder, stripped));
+      if (cachedFileSystemExists(appendPath)) text = Util.appendText(text, stripped, modIds[index], (_, _) -> fileSystem.getFileContent(appendPath), parseRules);
+    }
+    return text;
   }
 
   function clearCaches():Void
@@ -496,7 +772,17 @@ class PolymodAssetLibrary
       return textCache.get(cacheKey);
     }
 
-    modText = Util.mergeAndAppendText(modText, id, modIds, getTextDirectly, fileSystem, parseRules);
+    modText = extendText(id, modText);
+
+    if (activeFolderCount == 0) modText = Util.mergeAndAppendText(modText, id, modIds, getTextDirectly, fileSystem, parseRules);
+    else
+    {
+      for (i in 0...modIds.length)
+      {
+        modText = Util.mergeAndAppendText(modText, id, [modIds[i]], getTextDirectly, fileSystem, parseRules);
+        modText = mergeConditionalText(id, modText, i);
+      }
+    }
 
     if (PolymodConfig.enableTextCache)
     {
@@ -1092,7 +1378,7 @@ class PolymodAssetLibrary
     {
       if (i >= modIds.length) continue;
       if (cachedFileSystemExists(Util.pathJoin(modDirs[i], idStripped))) return modIds[i];
-      if (PolymodConfig.variants.length > 0 && variantPath(modDirs[i], idStripped) != null) return modIds[i];
+      if (hasOverlays() && variantPath(modDirs[i], idStripped) != null) return modIds[i];
     }
     return null;
   }
@@ -1151,7 +1437,7 @@ class PolymodAssetLibrary
         // If we have an asset prefix
 
         var filePath = Util.pathJoin(modDir, idStripped);
-        var variant:Null<String> = PolymodConfig.variants.length > 0 ? variantPath(modDir, idStripped) : null;
+        var variant:Null<String> = hasOverlays() ? variantPath(modDir, idStripped) : null;
         if (variant != null) result = variant;
         else if (cachedFileSystemExists(filePath)) result = filePath;
       }
@@ -1161,7 +1447,7 @@ class PolymodAssetLibrary
       for (focusDir in focusDirs)
       {
         var focusPath = Util.pathJoin(focusDir, idStripped);
-        var focusVariant:Null<String> = PolymodConfig.variants.length > 0 ? variantPath(focusDir, idStripped) : null;
+        var focusVariant:Null<String> = hasOverlays() ? variantPath(focusDir, idStripped) : null;
         if (focusVariant != null) result = focusVariant;
         else if (cachedFileSystemExists(focusPath)) result = focusPath;
       }
@@ -1212,7 +1498,7 @@ class PolymodAssetLibrary
     if (redirected != null) return checkExists(redirected);
     for (modDir in modDirs)
     {
-      if (PolymodConfig.variants.length > 0 && variantPath(modDir, id) != null) return true;
+      if (hasOverlays() && variantPath(modDir, id) != null) return true;
       #if firetongue
       if (localeAssetPrefix != null)
       {
@@ -1237,6 +1523,8 @@ class PolymodAssetLibrary
     redirects = [];
     folderRedirects = [];
     redirectCount = 0;
+    conditionalFolders = [];
+    replacements.clear();
     assetTypes = [];
     typeLibraries = ['default' => []];
 
@@ -1351,10 +1639,26 @@ class PolymodAssetLibrary
     all ??= [];
 
     loadRedirects(modDir);
+    loadConditions(modDir, all);
 
     for (file in all)
     {
-      if (file == PolymodConfig.redirectFile || file == PolymodConfig.settingsFile) continue;
+      if (file == PolymodConfig.redirectFile || file == PolymodConfig.settingsFile || file == PolymodConfig.conditionsFile) continue;
+      var conditional = conditionalFolderOf(modDir, file);
+      if (conditional != null)
+      {
+        conditional.files.push(file.substr(conditional.folder.length + 1));
+        continue;
+      }
+      if (file.startsWith(PolymodConfig.replaceFolder + '/'))
+      {
+        if (!isAssetExcluded(file))
+        {
+          if (!replacements.exists(modDir)) replacements.set(modDir, []);
+          replacements.get(modDir).push(file);
+        }
+        continue;
+      }
       var variant = variantOf(file);
       if (variant != null)
       {
@@ -1556,6 +1860,13 @@ class PolymodAssetLibrary
   }
 }
 
+
+typedef ConditionalFolder =
+{
+  var folder:String;
+  var condition:Dynamic;
+  var files:Array<String>;
+}
 
 typedef PolymodAssetLibraryParams =
 {

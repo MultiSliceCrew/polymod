@@ -396,6 +396,12 @@ class Polymod
     // Store the params for later use (by loadMod, unloadMod, and clearMods)
     prevParams = params;
 
+    // Store the mods for the later `init()` calls.
+    prevModsLoaded = sortedModsToLoad.copy();
+
+    polymod.mods.ModSettings.forget();
+    assetLibrary.refreshConditions();
+
     // Do scripted class initialization now that the assetLibrary is loaded.
     if (params.useScriptedClasses)
     {
@@ -415,9 +421,6 @@ class Polymod
         Polymod.info(SCRIPT_PARSE_DONE, 'Parsed and registered ${classList.length} scripted classes.');
       }
     }
-
-    // Store the mods for the later `init()` calls.
-    prevModsLoaded = sortedModsToLoad.copy();
 
     for (mod in sortedModIds)
     {
@@ -441,6 +444,11 @@ class Polymod
 
     assetLibrary.destroy();
     assetLibrary = null;
+  }
+
+  public static function refreshConditions():Bool
+  {
+    return assetLibrary != null && assetLibrary.refreshConditions();
   }
 
   public static function getLoadedModDirs():Array<String>

@@ -191,6 +191,14 @@ class PolymodConfig
 
   public static var settingsFile:String = '_polymod_settings.json';
 
+  public static var conditionsFile:String = '_polymod_conditions.json';
+
+  public static var compatFolder:String = '_compat';
+
+  public static var replaceFolder:String = '_replace';
+
+  public static var jsonExtends:Bool = true;
+
   #if lime
   /**
    * Decodes images Lime can not read, like BMP or TGA. Called with the file bytes and path when Lime returns nothing.

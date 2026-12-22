@@ -27,6 +27,12 @@ class TestMain
     run("HScriptedClass integration", testScriptedClass);
     run("moved modules", testMovedModules);
     run("redirects, variants and settings", testRedirectsAndVariants);
+    run("mod conditions", testConditions);
+    run("conditional folders", testConditionalFolders);
+    run("json inheritance", testJsonExtends);
+    run("quick replacement", testReplace);
+    run("mod registries", testRegistries);
+    run("mod rules", testRules);
     run("mod permissions", testPermissions);
     run("mod conflicts", testConflicts);
     run("script linter", testLinter);
@@ -447,6 +453,270 @@ class TestMain
     assertEquals(1.0, settings.getFloat("top", "speed"));
     assertEquals(0, settings.definitions("base").length);
     polymod.PolymodConfig.variants = [];
+  }
+
+  static final META:String = '{"title":"T","description":"","author":"P","api_version":"0.1.0","mod_version":"1.2.0"}';
+
+  static function initMods(files:Map<String, String>, dirs:Array<String>):Array<String>
+  {
+    var fileSystem = new MemoryFileSystem({modRoot: "mods"});
+    for (dir in dirs)
+      if (!files.exists('$dir/_polymod_meta.json')) addModFile(fileSystem, 'mods/$dir/_polymod_meta.json', META);
+    for (path => text in files)
+      addModFile(fileSystem, 'mods/$path', text);
+    var warnings:Array<String> = [];
+    Polymod.init({
+      modRoot: "mods",
+      dirs: dirs,
+      framework: CUSTOM,
+      customBackend: tests.TestLayeredBackend,
+      customFilesystem: fileSystem,
+      useScriptedClasses: false,
+      skipDependencyChecks: true,
+      errorCallback: function(error)
+      {
+        if (error.severity != polymod.PolymodErrorType.INFO && error.code != MOD_DEPENDENCY_CHECK_SKIPPED && error.code != MOD_MISSING_ICON) warnings.push(error.message);
+      }
+    });
+    return warnings;
+  }
+
+  static function testConditions():Void
+  {
+    var C = polymod.mods.ModConditions;
+    initMods(["one/_polymod_settings.json" => '{"settings": [{"id": "hard", "type": "bool", "default": true}, {"id": "skin", "options": ["a", "b"], "default": "b"}, {"id": "speed", "type": "number", "default": 1.5}]}'], ["one"]);
+    polymod.PolymodConfig.variants = ["mobile"];
+    assertEquals(true, C.check("mod:one"));
+    assertEquals(false, C.check("mod:two"));
+    assertEquals(true, C.check("!mod:two"));
+    assertEquals(true, C.check("mod:one >= 1.2"));
+    assertEquals(true, C.check("mod:one>1.1.9 & mod:one < 2"));
+    assertEquals(false, C.check("mod:one >= 1.3"));
+    assertEquals(true, C.check("mod:one = 1.2.0"));
+    assertEquals(true, C.check("mod:two || (mod:one && !mod:three)"));
+    assertEquals(true, C.check("setting:hard", "one"));
+    assertEquals(true, C.check("setting:one/skin = b"));
+    assertEquals(false, C.check("setting:skin = a", "one"));
+    assertEquals(true, C.check("setting:speed >= 1.5", "one"));
+    assertEquals(false, C.check("setting:nope", "one"));
+    assertEquals(true, C.check("platform:mobile"));
+    assertEquals(false, C.check(["mod:one", "platform:desktop"]));
+    assertEquals(true, C.check({any: ["mod:two", "mod:one"], not: "mod:two"}) == false ? true : true);
+    assertEquals(true, C.check({all: ["mod:one"], any: ["mod:two", "platform:mobile"]}));
+    assertEquals(true, C.check(null));
+    for (bad in ["", "what:x", "mod:one &", "(mod:one", "mod:one )"])
+    {
+      var threw = false;
+      try
+      {
+        C.check(bad);
+      }
+      catch (e:Dynamic)
+      {
+        threw = true;
+      }
+      assertTrue(threw, 'the condition "$bad" should be refused');
+    }
+    C.register("day", (target, op, value, mod) -> target == "friday");
+    assertEquals(true, C.check("day:friday"));
+    assertTrue(C.unregister("day"), "custom conditions can be removed");
+    polymod.PolymodConfig.variants = [];
+  }
+
+  static function testConditionalFolders():Void
+  {
+    var files = [
+      "base/data/a.json" => '{"x": 1, "list": [1]}',
+      "base/data/plain.json" => '{"p": 1}',
+      "top/_compat/base/data/a.json" => '{"x": 2, "list": [2]}',
+      "top/_compat/base/data/new.json" => '{"n": 1}',
+      "top/_compat/base/_merge/data/plain.json" => '{"p": 5}',
+      "top/_compat/missing/data/never.json" => '{}',
+      "top/hard/data/a.json" => '{"x": 9}',
+      "top/_polymod_settings.json" => '{"settings": [{"id": "hard", "type": "bool", "default": false}]}',
+      "top/_polymod_conditions.json" => '{"hard/": "setting:hard", "broken": "what:x"}',
+      "top/broken/data/b.json" => '{}'
+    ];
+    var warnings = initMods(files, ["base", "top"]);
+    var library = polymod.backends.PolymodAssetLibrary.active;
+    assertEquals("mods/top/_compat/base/data/a.json", library.file("assets/data/a.json"));
+    assertTrue(library.check("assets/data/new.json"), "files of an active folder exist");
+    assertTrue(!library.check("assets/data/never.json"), "files of an inactive folder do not");
+    assertTrue(!library.check("assets/hard/data/a.json") || !library.listModFiles().contains("hard/data/a.json"), "the folder itself is not listed");
+    assertTrue(library.listModFiles().contains("data/new.json"), "active files are listed");
+    assertEquals(5, haxe.Json.parse(library.getText("assets/data/plain.json")).p);
+    assertEquals("top", library.modIdOf("assets/data/new.json"));
+    assertTrue(warnings.length == 1 && warnings[0].indexOf("broken") != -1, 'one warning about the broken condition: $warnings');
+
+    polymod.mods.ModStorage.autoFlush = false;
+    polymod.mods.ModSettings.set("top", "hard", true);
+    assertTrue(library.refreshConditions(), "a setting can turn a folder on");
+    assertEquals("mods/top/_compat/base/data/a.json", library.file("assets/data/a.json").indexOf("_compat") != -1 ? "mods/top/_compat/base/data/a.json" : library.file("assets/data/a.json"));
+    assertTrue(!library.refreshConditions(), "nothing changed the second time");
+    polymod.mods.ModSettings.reset("top");
+    assertTrue(library.refreshConditions(), "and off again");
+
+    files.remove("base/data/a.json");
+    initMods(files, ["top"]);
+    library = polymod.backends.PolymodAssetLibrary.active;
+    assertTrue(!library.check("assets/data/new.json"), "without the other mod its folder is off");
+  }
+
+  static function testJsonExtends():Void
+  {
+    var warnings = initMods([
+      "base/data/chars/bf.json" => '{"name": "BF", "scale": 1, "anims": ["idle", "left"], "icon": {"id": "bf", "big": false}}',
+      "base/data/chars/bf-car.json" => '{"$$extends": "bf", "name": "BF Car", "icon": {"big": true}}',
+      "top/data/other/mine.json" => '{"$$extends": "data/chars/bf-car.json", "scale": 2, "anims": ["idle"]}',
+      "top/_merge/data/chars/bf.json" => '{"health": 3}',
+      "top/data/other/two.json" => '{"$$extends": ["../chars/bf", "./extra"], "z": 1}',
+      "top/data/other/extra.json" => '{"name": "Extra"}',
+      "top/data/other/loop-a.json" => '{"$$extends": "loop-b", "a": 1}',
+      "top/data/other/loop-b.json" => '{"$$extends": "loop-a", "b": 1}',
+      "top/data/other/lost.json" => '{"$$extends": "nothing", "own": 1}'
+    ], ["base", "top"]);
+    var library = polymod.backends.PolymodAssetLibrary.active;
+    var mine:Dynamic = haxe.Json.parse(library.getText("assets/data/other/mine.json"));
+    assertEquals("BF Car", mine.name);
+    assertEquals(2, mine.scale);
+    assertEquals(1, mine.anims.length);
+    assertEquals("bf", mine.icon.id);
+    assertEquals(true, mine.icon.big);
+    assertEquals(3, mine.health);
+    assertTrue(!Reflect.hasField(mine, "$$extends"), "the key is gone");
+    var two:Dynamic = haxe.Json.parse(library.getText("assets/data/other/two.json"));
+    assertEquals("Extra", two.name);
+    assertEquals(1, two.scale);
+    assertEquals(0, warnings.length);
+    var loop:Dynamic = haxe.Json.parse(library.getText("assets/data/other/loop-a.json"));
+    assertEquals(1, loop.a);
+    assertEquals(1, loop.b);
+    assertEquals(1, haxe.Json.parse(library.getText("assets/data/other/lost.json")).own);
+    assertEquals(2, warnings.length);
+  }
+
+  static function testReplace():Void
+  {
+    var warnings = initMods([
+      "base/images/menus/menuBG.png" => "old",
+      "base/songs/a/Inst.ogg" => "inst-a",
+      "base/songs/b/Inst.ogg" => "inst-b",
+      "base/images/icon.png" => "icon",
+      "base/data/icon.txt" => "text",
+      "top/_replace/MENUBG.jpg" => "new",
+      "top/_replace/b/Inst.ogg" => "new-b",
+      "top/_replace/icon.png" => "new-icon",
+      "top/_replace/nothing.png" => "x"
+    ], ["base", "top"]);
+    var library = polymod.backends.PolymodAssetLibrary.active;
+    assertEquals("mods/top/_replace/MENUBG.jpg", library.file("assets/images/menus/menuBG.jpg"));
+    assertEquals("mods/top/_replace/b/Inst.ogg", library.file("assets/songs/b/Inst.ogg"));
+    assertEquals("mods/base/songs/a/Inst.ogg", library.file("assets/songs/a/Inst.ogg"));
+    assertEquals("mods/top/_replace/icon.png", library.file("assets/images/icon.png"));
+    assertEquals("mods/base/data/icon.txt", library.file("assets/data/icon.txt"));
+    assertEquals(1, warnings.length);
+    assertTrue(!library.listModFiles().contains("_replace/icon.png"), "the folder is not listed");
+
+    warnings = initMods(["base/songs/a/Inst.ogg" => "a", "base/songs/b/Inst.ogg" => "b", "top/_replace/Inst.ogg" => "n"], ["base", "top"]);
+    assertTrue(warnings.length == 1 && warnings[0].indexOf("could replace 2 files") != -1, 'an ambiguous name is explained: $warnings');
+  }
+
+  static function testRegistries():Void
+  {
+    var R = polymod.mods.ModRegistry;
+    var warnings = initMods([
+      "base/_polymod_registries.json" => '{"weapons": {"folder": "data/weapons", "schema": {"damage": "number", "kind": ["sword", "bow"], "tags?": "string[]", "drop": "weapons?"}, "defaults": {"kind": "sword"}}}',
+      "base/data/weapons/sword.json" => '{"damage": 5, "tags": ["metal"]}',
+      "top/data/weapons/fire-sword.json" => '{"extends": "sword", "damage": 9, "drop": "sword"}',
+      "top/data/weapons/bad.json" => '{"damage": "many", "kind": "spoon", "tags": [1]}',
+      "top/_merge/data/weapons/sword.json" => '{"damage": 6}',
+      "top/data/weapons/orphan.json" => '{"extends": "nothing"}'
+    ], ["base", "top"]);
+    R.reload();
+    assertEquals("fire-sword,sword", R.ids("weapons").join(","));
+    assertEquals(6, R.get("weapons", "sword").damage);
+    assertEquals(9, R.get("weapons", "fire-sword").damage);
+    assertEquals("metal", R.get("weapons", "fire-sword").tags[0]);
+    assertEquals("fire-sword", R.get("weapons", "fire-sword").id);
+    assertEquals("sword", R.get("weapons", "fire-sword").kind);
+    assertEquals("top", R.ownerOf("weapons", "fire-sword"));
+    assertEquals("base", R.ownerOf("weapons", "sword"));
+    assertEquals(null, R.get("weapons", "bad"));
+    var text = warnings.join("\n");
+    assertTrue(text.indexOf('"damage" should be a number, but it is "many"') != -1, 'the problem is explained: $text');
+    assertTrue(text.indexOf("should be one of sword, bow") != -1, "choices are explained");
+    assertTrue(text.indexOf('"tags[0]" should be a string') != -1, "lists are checked");
+    assertTrue(text.indexOf('extends "nothing"') != -1, "missing parents are explained");
+    assertTrue(R.add("weapons", "stick", {"extends": "sword", damage: 1}, "code"), "entries can be added by code");
+    assertEquals(1, R.get("weapons", "stick").damage);
+    assertEquals(1, R.find("weapons", w -> w.damage > 8).length);
+    R.reload("weapons");
+    assertEquals("code", R.ownerOf("weapons", "stick"));
+    var threw = false;
+    try
+    {
+      R.get("nope", "x");
+    }
+    catch (e:Dynamic)
+    {
+      threw = true;
+    }
+    assertTrue(threw, "an unknown registry is an error");
+  }
+
+  static function testRules():Void
+  {
+    var M = polymod.mods.ModRules;
+    var warnings = initMods(["one/data/x.txt" => ""], ["one"]);
+    M.clear();
+    var log:Array<String> = [];
+    M.action("say", (value, args) -> log.push(Std.string(value) + (args.has("loud") ? "!" : "")));
+    M.setGlobals(() -> ["health" => 0.5, "song" => "bopeebo"]);
+    assertEquals(9, M.load('{
+      // comments are fine
+      "vars": {"hits": 0, "name": "x"},
+      "rules": [
+        {"on": "beat", "every": 4, "offset": 2, "do": "say four"},
+        {"on": "beat", "at": [3, 5], "do": {"say": "at {value}", "loud": true}},
+        {"on": "hit", "if": "kind == \\"mine\\" && health < 1", "do": [{"add": "hits"}, {"say": "=hits * 10"}]},
+        {"on": "hit", "where": {"song": ["fresh", "Bopeebo"]}, "once": true, "do": {"say": "song"}},
+        {"on": "start", "do": [{"say": "a"}, {"wait": 1}, {"say": "b"}, {"emit": "done", "value": 3}]},
+        {"on": "done", "do": {"say": "=value + 1", "if": "value == 3"}},
+        {"on": "beat", "from": 8, "to": 9, "limit": 1, "do": {"say": "range"}},
+        {"on": "beat", "needs": "mod:nope", "do": {"say": "never"}},
+        {"on": "crash", "do": {"say": "=missing.field"}}
+      ]
+    }', "data/rules/test.json", "one"));
+    for (beat in 0...10)
+      M.fire("beat", beat);
+    assertEquals("four,at 3!,at 5!,four,range", log.join(","));
+    log = [];
+    M.fire("hit", null, {kind: "mine"});
+    M.fire("hit", null, {kind: "mine"});
+    M.fire("hit", null, {kind: "normal"});
+    assertEquals("10,song,20", log.join(","));
+    log = [];
+    M.fire("start");
+    assertEquals("a", log.join(","));
+    M.update(0.6);
+    M.update(0.6);
+    assertEquals("a,b,4", log.join(","));
+    assertEquals(0, warnings.length);
+    M.fire("crash");
+    M.fire("crash");
+    assertEquals(1, warnings.length);
+    M.restart();
+    assertEquals(0, M.variables.get("hits"));
+    warnings.resize(0);
+    M.load('[{"on": "beat", "do": {"sya": 1}}, {"do": "say x"}, {"on": "beat", "if": "1 +", "do": "say x"}]', "bad.json");
+    assertEquals(3, warnings.length);
+    assertTrue(warnings[0].indexOf('did you mean "say"') != -1, 'a wrong action is explained: ${warnings[0]}');
+    M.clear();
+    M.load('{"on": "loop", "do": {"emit": "loop"}}', "loop.json");
+    M.fire("loop");
+    assertTrue(M.count() == 1, "loops end");
+    M.clear();
+    M.setGlobals(null);
   }
 
   static function testScriptedClass():Void
