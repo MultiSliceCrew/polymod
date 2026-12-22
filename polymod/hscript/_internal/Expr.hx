@@ -167,7 +167,7 @@ enum Error
   EPrivateField(f:String);
   EInvalidModule(m:String);
   EBlacklistedModule(m:String);
-  EBlacklistedField(f:String);
+  EBlacklistedField(f:String, cls:String); // `cls` is the type of the object the field was accessed on
   EPurgedFunction(f:String); // Function can't be called because it previously threw an uncaught exception
   EInvalidArgCount(f:String, expected:Int, given:Int); // Given arguments count don't match the minimum required parameters
   EExceedArgsCount(f:String, allowed:Int, passed:Int); // Provided arguments exceed the maximum allowed parameter count
@@ -188,7 +188,11 @@ enum Error
   EInvalidAccessorCombination(accessors:Array<String>);
   EPrivateConstructor(v:String);
   EMultipleBoundVariable(v:String);
-  EDuplicateAccessModifier(access:String);
+  EInvalidOverrideDynamic(f:String); // Script tried to add "dynamic" on an override
+  EDuplicateAccessModifier(access:String); // Script has multiple of the same access modifier on one declaration
+  EDuplicateField(f:String, superCls:Bool); // Script tried to declare a field that already existed
+  EInvalidOverride(f:String, needed:Bool); // Script didn't "override" when it needed to, or vice versa
+  EOverrideFinal(f:String); // Script tried to "override" a "final" function
   EInvalidInterfaceAccessor(access:String);
   EConflictingAccessModifier(access:String);
   EInvalidVariableAccessor(access:String);
@@ -247,6 +251,11 @@ typedef ModuleType =
    */
   var usingsToValidate:Map<String, ClassImport>;
 
+  /**
+   * The path of the script file this type was declared in.
+   * Set when the module is registered by the interpreter, and used in error messages.
+   */
+  var ?origin:String;
 }
 
 /**

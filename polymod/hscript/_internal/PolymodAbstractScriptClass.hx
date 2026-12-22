@@ -115,7 +115,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
           var oCls:String = Util.getTypeNameOf(this.superClass);
           if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls)?.contains(name))
           {
-            return this._interp.error(EBlacklistedField(name));
+            return this._interp.error(EBlacklistedField(name, oCls));
           }
 
           try
@@ -271,7 +271,7 @@ abstract PolymodAbstractScriptClass(PolymodScriptClass) from PolymodScriptClass
       var oCls:String = Util.getTypeNameOf(this.superClass);
       if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls)?.contains(name))
       {
-        return this._interp.error(EBlacklistedField(name));
+        return this._interp.error(EBlacklistedField(name, oCls));
       }
       
       try {

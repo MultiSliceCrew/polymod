@@ -330,7 +330,7 @@ class PolymodScriptClass
    */
   static function registerScriptClassByString(body:String, ?path:String):Void
   {
-    scriptInterp.addModule(body, path == null ? 'hscriptClass' : 'hscriptClass($path)');
+    scriptInterp.addModule(body, path ?? 'hscriptClass');
   }
 
   /**
@@ -732,8 +732,8 @@ class PolymodScriptClass
         {
           case EUnexpected(s):
             Polymod.error(SCRIPT_PARSE_FAILED,
-              'Error while parsing script ${path}#${errLine}: EUnexpected' + '\n' +
-              'Unexpected error: Unexpected token "${s}", is there invalid syntax on this line?',
+              'Error while parsing script ${path}#${errLine}: EUnexpected'
+              + '\nUnexpected token "${s}", is there invalid syntax on this line?',
               SCRIPT_RUNTIME);
           default:
             Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}#${errLine}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
@@ -748,8 +748,8 @@ class PolymodScriptClass
       else
       {
         Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
-        promise.error(err);
       }
+      promise.error(err);
     });
     // Await the promise
     return promise.future;
@@ -1301,7 +1301,7 @@ class PolymodScriptClass
               continue;
             }
             // Throw an error if the script class has an instance field with the same name as one from the super class.
-            throw 'Redefinition of variable "${f.name}" from superclass not allowed.';
+            _interp.error(EDuplicateField(f.name, true));
           }
         case KFunction(fn):
           // Look up the function in the superclasses.
@@ -1315,7 +1315,7 @@ class PolymodScriptClass
               continue;
             }
             // Throw an error if a function redefines a superclass variable.
-            throw 'Redefinition of variable "${f.name}" from superclass not allowed.';
+            _interp.error(EDuplicateField(f.name, true));
           }
 
           #if POLYMOD_STRICT_SYNTAX
@@ -1325,29 +1325,14 @@ class PolymodScriptClass
             if (f.name == 'new' && !Std.isOfType(superClass, PolymodScriptClass)) continue;
 
             // Throw an error if a function is declared overwritten but isn't overriding anything.
-            throw 'Field ' + '"${f.name}"' + ' is declared "override"' + " but doesn't override any field.";
+            _interp.error(EInvalidOverride(f.name, false));
           }
           else if (!f.access.contains(AOverride) && func != null)
           {
             if (f.name == 'new') continue;
 
-            var superClassPackage:String = '';
-            if (superClass is PolymodScriptClass)
-            {
-              superClassPackage = Util.getFullyQualifiedName((cast superClass : PolymodScriptClass)._c);
-            }
-            else
-            {
-              superClassPackage = Util.getTypeNameOf(superClass);
-            }
-
             // Throw an error if a function is overriden but doesn't have the override accessor.
-            throw 'Field "' + f.name + '" should be declared with "override" since it is inherited from superclass "$superClassPackage".';
-          }
-          else if (f.access.contains(AOverride) && superClass == null)
-          {
-            // Throw an error if the override accessor is used with no super class.
-            throw 'Invalid modifier: override on field "${f.name}" of class that has no parent.';
+            _interp.error(EInvalidOverride(f.name, true));
           }
           else if (fn.isdynamic && func != null)
           {
@@ -1368,19 +1353,19 @@ class PolymodScriptClass
               }
               catch (e:Dynamic)
               {
-                throw 'Field "${f.name}" in superclass is not dynamic and cannot be overridden as dynamic.';
+                _interp.error(EInvalidOverrideDynamic(f.name));
               }
             }
             else if (func.isdynamic != null && !func.isdynamic) // If it's a script FunctionDecl, check its explicit 'isdynamic' flag.
             {
-              throw 'Field "${f.name}" in superclass is not dynamic and cannot be overridden as dynamic.';
+              _interp.error(EInvalidOverrideDynamic(f.name));
             }
           }
           #end
 
           if (func != null && ((!Reflect.isFunction(func) && func.isfinal) || PolymodFinalMacro.getFinalsOf(superClass).contains(f.name)))
           {
-            throw 'Cannot override final function "${f.name}" from superclass.';
+            _interp.error(EOverrideFinal(f.name));
           }
 
         default:
@@ -1390,14 +1375,8 @@ class PolymodScriptClass
 
   public static function reportError(err:Expr.Error, ?className:String, ?fnName:String):Void
   {
-    var errLine:String = #if hscriptPos '${err.line}' #else "???" #end;
-    var message:String = switch (#if hscriptPos err.e #else err #end)
-    {
-      case ECustom(msg):
-        'An unknown error occurred: $msg';
-      default:
-        Printer.errorToString(err, false);
-    }
+    var errLine:String = #if hscriptPos '${err.line}' #else '???' #end;
+    var message:String = Printer.errorToString(err, false);
 
     className ??= '???';
     fnName ??= '(anonymous)';
@@ -1607,7 +1586,7 @@ class PolymodScriptClass
 
       if (ref == null)
       {
-        this._interp.error(ECustom("You can only implement an interface"));
+        this._interp.error(ECustom('You can only implement an interface'));
       }
       else
       {
@@ -1647,7 +1626,7 @@ class PolymodScriptClass
       var errors:Array<String> = interfaceRef.trySatisfy(_c, satisfiedList);
       if (errors.length > 0)
       {
-        throw errors.join('\n');
+        this._interp.error(ECustom(errors.join('\n')));
       }
       satisfiedList.push(interfaceRef);
     }

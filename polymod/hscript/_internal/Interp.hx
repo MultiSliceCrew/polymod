@@ -244,7 +244,11 @@ class Interp
           {
             return abs.instantiate(args);
           }
-          catch (e)
+          catch (e:Error)
+          {
+            throw e;
+          }
+          catch (e:Dynamic)
           {
             error(EInvalidModule(importedClass.fullPath));
           }
@@ -276,7 +280,11 @@ class Interp
         {
           return ref.instantiate(args);
         }
-        catch (e)
+        catch (e:Error)
+        {
+          throw e;
+        }
+        catch (e:Dynamic)
         {
           error(EInvalidModule(cl));
         }
@@ -434,7 +442,7 @@ class Interp
     var oScriptCls:Null<String> = Util.getScriptClassName(o);
     if (isBlacklistedScriptField(oScriptCls, f))
     {
-      error(EBlacklistedField(f));
+      error(EBlacklistedField(f, oScriptCls));
       return null;
     }
 
@@ -514,7 +522,7 @@ class Interp
     var oCls:String = Util.getTypeNameOf(o);
     if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls)?.contains(f))
     {
-      return error(EBlacklistedField(f));
+      return error(EBlacklistedField(f, oCls));
     }
 
     // Force call super function.
@@ -724,7 +732,7 @@ class Interp
 
       if (args.length < 1)
       {
-        error(EInvalidArgCount(" for function 'scriptInit'", 1, args.length));
+        error(EInvalidArgCount('scriptInit', 1, args.length));
       }
 
       var clsToInit:String = Std.string(args.shift());
@@ -967,7 +975,7 @@ class Interp
   {
     var name = Util.getFullyQualifiedName(c);
 
-    if (checkDuplicate(name)) return;
+    if (checkDuplicate(name, c.origin)) return;
 
     Polymod.debug('Registering scripted class $name');
     _scriptClassDescriptors.set(name, c);
@@ -983,7 +991,7 @@ class Interp
       name = i.pkg.join('.') + '.' + i.name;
     }
 
-    if (checkDuplicate(name)) return;
+    if (checkDuplicate(name, i.origin)) return;
 
     Polymod.debug('Registering scripted interface $name');
     _scriptInterfaceDescriptors.set(name, i);
@@ -999,7 +1007,7 @@ class Interp
       name = e.pkg.join(".") + "." + name;
     }
 
-    if (checkDuplicate(name)) return;
+    if (checkDuplicate(name, e.origin)) return;
 
     Polymod.debug('Registering scripted enum $name');
     _scriptEnumDescriptors.set(name, e);
@@ -1007,7 +1015,7 @@ class Interp
     registerDeprecatedFields(name);
   }
 
-  static function checkDuplicate(name:String):Bool
+  static function checkDuplicate(name:String, origin:String = "hscript"):Bool
   {
     var foundType:String = null;
 
@@ -1028,7 +1036,8 @@ class Interp
     {
       Polymod.error(
         SCRIPTED_CLASS_ALREADY_REGISTERED,
-        'A $foundType with the fully qualified name "$name" has already been defined. Please change the name or the package to ensure uniqueness.',
+        'Could not register ${name} from scripted module ${haxe.io.Path.withoutDirectory(origin)}.'
+          + '\nA $foundType with the fully qualified name "$name" has already been defined. Please change the name or the package to ensure uniqueness.',
         SCRIPT_RUNTIME
       );
       return true;
@@ -1383,7 +1392,7 @@ class Interp
             // Check dat blacklist
             if (PolymodScriptClass.blacklistedInstanceFieldsOf(Util.getTypeNameOf(_proxy.superClass)).contains(id))
             {
-              return error(EBlacklistedField(id));
+              return error(EBlacklistedField(id, Util.getTypeNameOf(_proxy.superClass)));
             }
 
             // Directly assign the value.
@@ -1544,7 +1553,7 @@ class Interp
                 // Check dat blacklist
                 if (PolymodScriptClass.blacklistedInstanceFieldsOf(Util.getTypeNameOf(_proxy.superClass)).contains(id))
                 {
-                  return error(EBlacklistedField(id));
+                  return error(EBlacklistedField(id, Util.getTypeNameOf(_proxy.superClass)));
                 }
 
                 // Directly assign the value.
@@ -2127,9 +2136,9 @@ class Interp
       switch (e)
       {
         case SBreak:
-          throw "Invalid break";
+          error(ECustom('Invalid break'));
         case SContinue:
-          throw "Invalid continue";
+          error(ECustom('Invalid continue'));
         case SReturn:
           returning = false;
           var v = returnValue;
@@ -2406,7 +2415,7 @@ class Interp
         // Check dat blacklist
         if (PolymodScriptClass.blacklistedInstanceFieldsOf(Util.getTypeNameOf(_proxy.superClass)).contains(id))
         {
-          return error(EBlacklistedField(id));
+          return error(EBlacklistedField(id, Util.getTypeNameOf(_proxy.superClass)));
         }
 
         if (inBypassAccessor)
@@ -4765,7 +4774,7 @@ class Interp
     // Patch hooks are internal, scripts go through polymod.patch.Patches instead.
     if (polymod.patch.Patches.isHiddenField(f))
     {
-      error(EBlacklistedField(f));
+      error(EBlacklistedField(f, Util.getTypeNameOf(o)));
       return null;
     }
 
@@ -4836,7 +4845,7 @@ class Interp
       // Check if the field is a blacklisted static field.
       if (PolymodScriptClass.blacklistedStaticFields.exists(o) && PolymodScriptClass.blacklistedStaticFields.get(o).contains(f))
       {
-        error(EBlacklistedField(f));
+        error(EBlacklistedField(f, oCls));
         return null;
       }
 
@@ -4844,7 +4853,7 @@ class Interp
       var oScriptCls:Null<String> = Util.getScriptClassName(o);
       if (isBlacklistedScriptField(oScriptCls, f))
       {
-        error(EBlacklistedField(f));
+        error(EBlacklistedField(f, oScriptCls));
         return null;
       }
 
@@ -4856,7 +4865,7 @@ class Interp
       {
         if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls).contains(f))
         {
-          error(EBlacklistedField(f));
+          error(EBlacklistedField(f, oCls));
           return null;
         }
       }
@@ -5015,7 +5024,7 @@ class Interp
     // Patch hooks are internal, scripts go through polymod.patch.Patches instead.
     if (polymod.patch.Patches.isHiddenField(f))
     {
-      error(EBlacklistedField(f));
+      error(EBlacklistedField(f, Util.getTypeNameOf(o)));
       return null;
     }
 
@@ -5062,7 +5071,9 @@ class Interp
     // Check if the field is a blacklisted static field.
     if (PolymodScriptClass.blacklistedStaticFields.exists(o) && PolymodScriptClass.blacklistedStaticFields.get(o).contains(f))
     {
-      Polymod.error(SCRIPTED_CLASS_BLACKLISTED_FIELD, 'Class field ${oCls}.${f} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
+      var pos:PosInfos = posInfos();
+      Polymod.error(SCRIPTED_CLASS_BLACKLISTED_FIELD, 'Could not set ${oCls}.${f} in scripted module ${haxe.io.Path.withoutDirectory(pos.fileName)} (line ${pos.lineNumber}).'
+        + '\nClass field ${oCls}.${f} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
       return null;
     }
 
@@ -5071,7 +5082,9 @@ class Interp
     {
       if (PolymodScriptClass.blacklistedInstanceFieldsOf(oCls).contains(f))
       {
-        Polymod.error(SCRIPTED_CLASS_BLACKLISTED_FIELD, 'Class field ${oCls}.${f} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
+        var pos:PosInfos = posInfos();
+        Polymod.error(SCRIPTED_CLASS_BLACKLISTED_FIELD, 'Could not set ${oCls}.${f} in scripted module ${haxe.io.Path.withoutDirectory(pos.fileName)} (line ${pos.lineNumber}).'
+          + '\nClass field ${oCls}.${f} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
         return null;
       }
     }
@@ -5080,7 +5093,7 @@ class Interp
     var oScriptCls:Null<String> = Util.getScriptClassName(o);
     if (isBlacklistedScriptField(oScriptCls, f))
     {
-      error(EBlacklistedField(f));
+      error(EBlacklistedField(f, oScriptCls));
       return null;
     }
 
@@ -5095,6 +5108,10 @@ class Interp
       {
         return ref.setField(f, v);
       }
+      catch (e:Error)
+      {
+        throw e;
+      }
       catch (e:Dynamic)
       {
         error(EInvalidAccess(f));
@@ -5107,6 +5124,10 @@ class Interp
       try
       {
         return ref.setField(f, v, inBypassAccessor);
+      }
+      catch (e:Error)
+      {
+        throw e;
       }
       catch (e:Dynamic)
       {
@@ -5210,9 +5231,10 @@ class Interp
     return Std.isOfType(o, HScriptedClass) || (o != null && o._asc != null);
   }
 
-  public function registerModules(module:Array<ModuleDecl>, ?origin:String = "hscript"):Void
+  public function registerModules(module:Array<ModuleDecl>, ?origin:String = 'hscript'):Void
   {
-    var isImportFile:Bool = (new haxe.io.Path(origin).file == "import");
+    var moduleFileName:String = haxe.io.Path.withoutDirectory(origin);
+    var isImportFile:Bool = haxe.io.Path.withoutExtension(moduleFileName) == 'import';
 
     var pkg:Array<String> = null;
     var imports:Map<String, ClassImport> = [];
@@ -5297,12 +5319,14 @@ class Interp
               var existing = imports.get(clsName);
               if (existing == null)
               {
-                Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Scripted class ${clsName} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
+                Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import ${clsName} into scripted module ${moduleFileName}.'
+                  + '\n${clsName} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
                 continue;
               }
               else if (existing.fullPath == path.join('.'))
               {
-                Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT, 'Scripted class ${clsName} has already been imported.', SCRIPT_RUNTIME);
+                Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT, 'Tried to import class ${clsName} into scripted module ${moduleFileName},'
+                  + ' but it has already been imported.', SCRIPT_RUNTIME);
                 continue;
               }
             }
@@ -5343,7 +5367,8 @@ class Interp
                     {
                       if (PolymodScriptClass.blacklistedStaticFields.get(ref)?.contains(fldName) ?? false)
                       {
-                        Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Static field $fldName from class $clsName is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
+                        Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                          + '\nStatic field $fldName is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
                         continue;
                       }
 
@@ -5363,7 +5388,8 @@ class Interp
                         importsToValidate.set(importedClass.name, importedClass);
                         continue;
                       }
-                      Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import static field "$fldName": field does not exist in class "$clsPath".', SCRIPT_RUNTIME);
+                      Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                        + '\nField ${fldName} does not exist in class "$clsPath".', SCRIPT_RUNTIME);
                       continue;
                     }
                   }
@@ -5371,7 +5397,8 @@ class Interp
                   {
                     Polymod.error(
                       SCRIPTED_CLASS_BLACKLISTED_MODULE,
-                      'Could not import static field "${fldName}" from class ${clsPath}: class is blacklisted.',
+                      'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                        + '\nField ${fldName} is blacklisted and cannot be used in scripts.',
                       SCRIPT_RUNTIME
                     );
                     continue;
@@ -5384,8 +5411,7 @@ class Interp
                   continue;
                 }
 
-                // Polymod.error(SCRIPT_CLASS_MODULE_NOT_FOUND, 'Could not import class ${importedClass.fullPath}', SCRIPT_RUNTIME);
-                // This could be a scripted type that hasn't been registered yet.
+                // this could be a scripted class or enum that hasn't been registered yet
                 importsToValidate.set(importedClass.name, importedClass);
                 continue;
               }
@@ -5397,7 +5423,6 @@ class Interp
               continue;
             }
 
-            // Polymod.debug('Imported class ${importedClass.name} from ${importedClass.fullPath}');
             imports.set(importedClass.name, importedClass);
           }
         case DUsing(path):
@@ -5409,12 +5434,14 @@ class Interp
             var existing = usings.get(clsName);
             if (existing == null)
             {
-              Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Scripted class ${clsName} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
+              Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not include static extension ${clsName} into scripted module ${moduleFileName}.'
+                + '\n${clsName} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
               continue;
             }
             else if (existing.fullPath == path.join('.'))
             {
-              Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT, 'Scripted class ${clsName} has already been used.', SCRIPT_RUNTIME);
+              Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT, 'Tried to declare static extension ${clsName} into scripted module ${moduleFileName},'
+                + ' but "using ${clsName}" has already been called.', SCRIPT_RUNTIME);
               continue;
             }
           }
@@ -5422,7 +5449,7 @@ class Interp
           var importedClass:ClassImport = {
             name: clsName,
             pkg: path.slice(0, path.length - 1),
-            fullPath: path.join("."),
+            fullPath: path.join('.'),
             cls: null,
             enm: null,
             abs: null
@@ -5484,6 +5511,7 @@ class Interp
             isExtern: c.isExtern,
             isFinal: c.isFinal,
             staticFields: staticFields,
+            origin: origin,
           };
           registerScriptClassBlacklist(classDecl);
           registerScriptClass(classDecl);
@@ -5518,6 +5546,7 @@ class Interp
             isExtern: i.isExtern,
             isFinal: i.isFinal,
             fields: i.fields,
+            origin: origin,
           }
           registerScriptInterface(interfaceDecl);
         case DEnum(e):
@@ -5545,6 +5574,7 @@ class Interp
             params: e.params,
             isPrivate: e.isPrivate,
             fields: e.fields,
+            origin: origin,
           };
 
           registerScriptEnum(enumDecl);
@@ -5844,6 +5874,7 @@ class Interp
     for (moduleType in scriptedTypes)
     {
       var fullModulePath:String = Util.getFullyQualifiedName(moduleType);
+      var moduleFileName:String = haxe.io.Path.withoutDirectory(moduleType.origin ?? 'hscript');
 
       // Automatically import module types with the same/parent package.
       for (moduleTypeImport in scriptedTypes)
@@ -5912,7 +5943,7 @@ class Interp
         {
           if (imp.wildcard)
           {
-            for (name => clsImport in importWildcard(moduleType.imports, imp))
+            for (name => clsImport in importWildcard(moduleType.imports, imp, moduleFileName))
             {
               if (!moduleType.imports.exists(name) || moduleType.imports.get(name)?.isDefault)
               {
@@ -5945,7 +5976,7 @@ class Interp
       {
         if (imp.wildcard)
         {
-          for (name => clsImport in importWildcard(moduleType.imports, imp))
+          for (name => clsImport in importWildcard(moduleType.imports, imp, moduleFileName))
           {
             tryImport(moduleType, clsImport);
           }
@@ -5981,7 +6012,8 @@ class Interp
             {
               Polymod.error(
                 SCRIPTED_CLASS_BLACKLISTED_MODULE,
-                'Could not import static field ${fldName} from scripted class ${clsPath}: scripted class is blacklisted.',
+                'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                  + '\nScripted class ${clsPath} is blacklisted and cannot be used in scripts.',
                 SCRIPT_RUNTIME
               );
               continue;
@@ -5992,7 +6024,8 @@ class Interp
               {
                 Polymod.error(
                   SCRIPTED_CLASS_BLACKLISTED_MODULE,
-                  'Could not import static field ${fldName} from scripted class ${clsPath}: field is blacklisted.',
+                  'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                    + '\nStatic field ${fldName} is blacklisted and cannot be used in scripts.',
                   SCRIPT_RUNTIME
                 );
                 continue;
@@ -6007,7 +6040,8 @@ class Interp
               {
                 Polymod.error(
                   SCRIPTED_CLASS_UNRESOLVED_IMPORT,
-                  'Could not import static field ${fldName}: field does not exist in scripted class ${clsPath}.',
+                  'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                    + '\nField ${fldName} does not exist in scripted class ${clsPath}.',
                   SCRIPT_RUNTIME
                 );
                 continue;
@@ -6031,7 +6065,8 @@ class Interp
 
             Polymod.error(
               SCRIPTED_CLASS_UNRESOLVED_IMPORT,
-              'Could not import field ${fldName}: field does not exist in scripted enum ${clsPath}.',
+              'Could not import field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
+                + '\nField ${fldName} does not exist in scripted enum ${clsPath}.',
               SCRIPT_RUNTIME
             );
             continue;
@@ -6040,7 +6075,8 @@ class Interp
 
         if (_scriptTypedefs.exists(imp.fullPath)) continue;
 
-        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath}. Check to ensure the module exists and is spelled correctly.' + importSuggestion(imp.fullPath), SCRIPT_RUNTIME);
+        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath} into scripted module ${moduleFileName}.'
+          + '\nCheck to ensure the module exists and is spelled correctly.' + importSuggestion(imp.fullPath), SCRIPT_RUNTIME);
       }
 
       // Add the scripted usings.
@@ -6054,16 +6090,17 @@ class Interp
 
         Polymod.error(
           SCRIPTED_CLASS_UNRESOLVED_IMPORT,
-          'Could not use ${use.fullPath}. Check to ensure the module exists and is spelled correctly.',
+          'Could not include static extension ${use.fullPath} into scripted module ${moduleFileName}.'
+            + '\nCheck to ensure the module exists and is spelled correctly.',
           SCRIPT_RUNTIME
         );
       }
     }
 
     // Clean up invalid class descriptor to prevent further processing
-    function removeClass(path:String)
+    function removeClass(cls:ClassDecl)
     {
-      _scriptClassDescriptors.remove(path);
+      _scriptClassDescriptors.remove(Util.getFullyQualifiedName(cls));
       registryStamp++;
     }
 
@@ -6073,6 +6110,7 @@ class Interp
       // Check if the scripted classes extend the right type.
       if (cls.extend == null) continue;
 
+      var moduleFileName:String = haxe.io.Path.withoutDirectory(cls.origin ?? 'hscript');
       var superClassPath:String = Printer.printType(cls.extend);
 
       // Templates are ignored completely since there's no type checking in HScript.
@@ -6092,7 +6130,8 @@ class Interp
       {
         Polymod.error(
           SCRIPTED_CLASS_BLACKLISTED_MODULE,
-          'Could not extend ${superClassPath}: class is blacklisted.',
+          'Could not extend ${superClassPath} in scripted module ${moduleFileName}.'
+            + '\n${superClassPath} is blacklisted and cannot be used in scripts.',
           SCRIPT_RUNTIME
         );
         continue;
@@ -6103,37 +6142,54 @@ class Interp
       {
         Polymod.error(
           SCRIPTED_CLASS_UNRESOLVED_IMPORT,
-          'Class ${cls.name} cannot extend interface ${superClassPath}. Use "implements" instead of "extends".',
+          'Could not extend ${superClassPath} in scripted module ${moduleFileName}.'
+            + '\nClass ${cls.name} cannot extend interface ${superClassPath}. Use "implements" instead of "extends".',
           SCRIPT_RUNTIME
         );
-        removeClass(fullPath);
+        removeClass(cls);
         continue;
       }
 
       if (PolymodScriptClass.importOverrides.exists(fullPath) && PolymodScriptClass.importOverrides.get(fullPath) == null)
       {
-        Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not extend ${superClassPath}: class is blacklisted.', SCRIPT_RUNTIME);
-        removeClass(fullPath);
+        Polymod.error(
+          SCRIPTED_CLASS_BLACKLISTED_MODULE,
+          'Could not extend ${superClassPath} in scripted module ${moduleFileName}.'
+            + '\n${superClassPath} is blacklisted and cannot be used in scripts.',
+          SCRIPT_RUNTIME
+        );
+        removeClass(cls);
       }
       else if (PolymodScriptClass.blacklistedScriptClasses.contains(fullPath))
       {
-        Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not extend ${superClassPath}: scripted class is blacklisted.', SCRIPT_RUNTIME);
-        removeClass(fullPath);
+        Polymod.error(
+          SCRIPTED_CLASS_BLACKLISTED_MODULE,
+          'Could not extend ${superClassPath} in scripted module ${moduleFileName}.'
+            + '\nScripted class ${superClassPath} is blacklisted and cannot be used in scripts.',
+          SCRIPT_RUNTIME
+        );
+        removeClass(cls);
       }
       else if (PolymodFinalMacro.getAllClassFinals().contains(fullPath) || _scriptClassDescriptors.get(fullPath)?.isFinal)
       {
-        Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Cannot extend final class "${superClassPath}".', SCRIPT_RUNTIME);
-        removeClass(fullPath);
+        Polymod.error(
+          SCRIPTED_CLASS_UNRESOLVED_IMPORT,
+          'Could not extend ${superClassPath} in scripted module ${moduleFileName}.'
+            + '\n${superClassPath} is final and cannot be extended.',
+          SCRIPT_RUNTIME
+        );
+        removeClass(cls);
       }
       else if (clsExtend == null && !_scriptClassDescriptors.exists(fullPath))
       {
         // superClass is not a class or does not exists at all
         Polymod.error(
           SCRIPTED_CLASS_UNRESOLVED_IMPORT,
-          'Could not extend ${superClassPath}. Make sure the module to extend ${superClassPath.indexOf('.') != -1 ? "is a valid path" : "has been imported"} and is spelled correctly.',
+          'Could not extend ${superClassPath} in scripted module ${moduleFileName}.'
+            + '\nMake sure the module to extend ${superClassPath.indexOf('.') != -1 ? "is a valid path" : "has been imported"} and is spelled correctly.',
           SCRIPT_RUNTIME
         );
-        removeClass(fullPath);
+        removeClass(cls);
       }
       else
       {
@@ -6202,7 +6258,7 @@ class Interp
     PolymodStaticInterfaceReference.cacheScriptedInterfaces();
   }
 
-  static function importWildcard(importList:Map<String, ClassImport>, wildcardImport:ClassImport):Map<String, ClassImport>
+  static function importWildcard(importList:Map<String, ClassImport>, wildcardImport:ClassImport, moduleFileName:String):Map<String, ClassImport>
   {
     var pack:String = wildcardImport.fullPath;
     var classesToImport:Array<String> = [];
@@ -6240,7 +6296,8 @@ class Interp
         {
           if (PolymodScriptClass.blacklistedScriptClasses.contains(classImport.fullPath))
           {
-            Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import static fields: Scripted class "${classImport.fullPath}" is blacklisted.', SCRIPT_RUNTIME);
+            Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import ${pack}.* into scripted module ${moduleFileName}.'
+              + '\nScripted class ${classImport.fullPath} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
             return [];
           }
 
@@ -6254,8 +6311,8 @@ class Interp
             // Check to make sure this isn't a blacklisted field.
             if (PolymodScriptClass.blacklistedScriptClassStaticFields.get(classImport.fullPath)?.contains(fld.name) ?? false)
             {
-              Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT,
-                'Scripted enum field "${fld.name}" has already been imported.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
+              Polymod.warning(SCRIPTED_CLASS_BLACKLISTED_FIELD, 'Could not import static field ${fld.name} from ${pack}.* into scripted module ${moduleFileName}.'
+                + '\nStatic field ${fld.name} of scripted class ${classImport.fullPath} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
               continue;
             }
 
@@ -6270,7 +6327,7 @@ class Interp
             if (importList.exists(fld.name))
             {
               Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT,
-                'Scripted enum field "${fld.name}" has already been imported.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
+                'Scripted class field "${fld.name}" has already been imported in scripted module ${moduleFileName}.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
             }
             validImports.set(fld.name, fieldImport);
           }
@@ -6291,14 +6348,15 @@ class Interp
             if (importList.exists(fld.name))
             {
               Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT,
-                'Scripted enum field "${fld.name}" has already been imported.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
+                'Scripted enum field "${fld.name}" has already been imported in scripted module ${moduleFileName}.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
             }
             validImports.set(fld.name, fieldImport);
           }
         }
         else
         {
-          Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not find any classes or fields to import in "${pack}".', SCRIPT_RUNTIME);
+          Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${pack}.* into scripted module ${moduleFileName}.'
+            + '\nCould not find any classes or fields to import in "${pack}".', SCRIPT_RUNTIME);
           return [];
         }
       }
@@ -6341,14 +6399,15 @@ class Interp
             if (importList.exists(fieldName))
             {
               Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT,
-                '${ref is Enum ? 'Enum' : 'Class'} field "${fieldName}" has already been imported.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
+                '${ref is Enum ? 'Enum' : 'Class'} field "${fieldName}" has already been imported in scripted module ${moduleFileName}.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
             }
             validImports.set(fieldName, fieldImport);
           }
         }
         else
         {
-          Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import static fields: "${classImport.fullPath}" is blacklisted.', SCRIPT_RUNTIME);
+          Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import ${pack}.* into scripted module ${moduleFileName}.'
+            + '\n${classImport.fullPath} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
         }
       }
     }
@@ -6363,11 +6422,13 @@ class Interp
         {
           if (importList.get(name) == null)
           {
-            Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Scripted class ${name} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
+            Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import ${clsName} into scripted module ${moduleFileName}.'
+              + '\n${name} is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
           }
           else
           {
-            Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT, 'Scripted class ${name} has already been imported.', SCRIPT_RUNTIME);
+            Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT, 'Tried to import ${clsName} into scripted module ${moduleFileName},'
+              + ' but it has already been imported.', SCRIPT_RUNTIME);
           }
           continue;
         }
@@ -6434,8 +6495,10 @@ class Interp
       return;
 
     var message:String = _deprecatedTypes.get(cls);
+    var pos:PosInfos = posInfos();
 
-    Polymod.warning(SCRIPTED_CLASS_FIELD_DEPRECATED, 'Type $cls is deprecated\n$message', SCRIPT_RUNTIME);
+    Polymod.warning(SCRIPTED_CLASS_FIELD_DEPRECATED,
+      'Type $cls is deprecated (used in scripted module ${haxe.io.Path.withoutDirectory(pos.fileName)}, line ${pos.lineNumber})\n$message', SCRIPT_RUNTIME);
 
     _cachedDeprecatedTypes.push(cls);
   }
@@ -6455,8 +6518,10 @@ class Interp
       return;
 
     var message:String = _deprecatedFields.get(cls).get(f);
+    var pos:PosInfos = posInfos();
 
-    Polymod.warning(SCRIPTED_CLASS_FIELD_DEPRECATED, 'Field $f is deprecated\n$message', SCRIPT_RUNTIME);
+    Polymod.warning(SCRIPTED_CLASS_FIELD_DEPRECATED,
+      'Field $f is deprecated (used in scripted module ${haxe.io.Path.withoutDirectory(pos.fileName)}, line ${pos.lineNumber})\n$message', SCRIPT_RUNTIME);
 
     var fields = _cachedDeprecatedFields.get(cls) ?? [];
     fields.push(f);
@@ -6487,17 +6552,10 @@ class Interp
       if (!p.opt && p.value == null) minParams = i + 1;
     }
 
-    final funcName:String = (name != null) ? " for function '" + name + "'" : "";
     if (args.length < minParams)
     {
-      error(EInvalidArgCount(funcName, minParams, args.length));
+      error(EInvalidArgCount(name, minParams, args.length));
     }
-    //    else if (args.length > maxAllowed)
-    //    {
-    //      // Manual return for `new` as parameter count shouldn't matter here
-    //      if (name == "new") return;
-    //      error(EExceedArgsCount(funcName, maxAllowed, args.length));
-    //    }
   }
 
   function validateAssignment(expr:Null<Expr>)
@@ -6757,7 +6815,7 @@ class Interp
                   }
                   else
                   {
-                    throw 'Could not resolve getter for property ${prefixedName}';
+                    error(EInvalidPropGet(prefixedName));
                   }
                 }
 
@@ -6765,7 +6823,7 @@ class Interp
                 // Fallback like a normal variable.
 
               default:
-                throw 'Could not resolve getter for property ${prefixedName}';
+                error(EInvalidPropGet(prefixedName));
             }
           }
 
@@ -6781,11 +6839,13 @@ class Interp
           }
           else
           {
-            throw 'Could not resolve field declaration for ${prefixedName}';
+            error(ECustom('Could not resolve field declaration for ${prefixedName}'));
+            return null;
           }
 
         default:
-          throw 'Could not resolve field kind for ${prefixedName}';
+          error(ECustom('Could not resolve field kind for ${prefixedName}'));
+          return null;
       }
     }
     else
