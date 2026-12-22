@@ -4,6 +4,7 @@ import thx.semver.Version;
 import haxe.ds.ObjectMap;
 import polymod.Polymod.BackwardsCompatibilityInfo;
 import polymod.hscript._internal.Expr.EnumDecl;
+import polymod.hscript._internal.Expr.ModuleType;
 import polymod.hscript._internal.Expr.ClassDecl;
 import polymod.hscript._internal.Expr.ClassImport;
 import polymod.hscript._internal.Expr.FieldDecl;
@@ -515,17 +516,22 @@ class PolymodScriptClass
     {
       _scriptClassesByPackage = new Map<String, Array<String>>();
 
-      for (cls in Interp._scriptClassDescriptors)
-      {
-        if (cls.pkg == null || cls.pkg.length == 0) continue;
+      // Arrange a list of module types to all validate imports with.
+      var scriptedTypes:Array<ModuleType> = [for (cls in Interp._scriptClassDescriptors) cls];
+      scriptedTypes = scriptedTypes.concat([for (inter in Interp._scriptInterfaceDescriptors) inter]);
+      scriptedTypes = scriptedTypes.concat([for (enm in Interp._scriptEnumDescriptors) enm]);
 
-        var pack:String = cls.pkg.join('.');
+      for (moduleType in scriptedTypes)
+      {
+        if (moduleType.pkg == null || moduleType.pkg.length == 0) continue;
+
+        var pack:String = moduleType.pkg.join('.');
         var list:Array<String> = _scriptClassesByPackage.get(pack) ?? [];
-        var fullPath:String = Util.getFullyQualifiedName(cls);
+        var fullPath:String = Util.getFullyQualifiedName(moduleType);
 
         if (!list.contains(fullPath)) list.push(fullPath);
 
-        _scriptClassesByPackage.set(cls.pkg.join('.'), list);
+        _scriptClassesByPackage.set(pack, list);
       }
     }
     return _scriptClassesByPackage;
@@ -1529,22 +1535,26 @@ class PolymodScriptClass
   }
 
   /**
-   * Checks if the class has a script function with the given name,
-   * which has been purged due to an uncaught exception when it was previously called.
-   * @param name
-   * @return Bool
+   * @param name The name of the function to check on this PolymodScriptClass.
+   * @return Whether the scripted function was purged due to an uncaught exception.
    */
   public function hasPurgedScriptFunction(name:String):Bool
   {
-    if (hasScriptFunction(name)) return false;
+    if (hasScriptFunction(name)) {
+      // The function exists and isn't purged.
+      return false;
+    }
 
-    // Make sure to ignore the cache, which the function was purged from.
-    final USE_CACHE:Bool = false;
+    // findField() includes fields and functions, and never gets purged.
     var field = findField(name);
-    if (field == null) return false;
+    if (field != null && field.kind.match(KFunction(_)))
+    {
+      // The function exists, but hasScriptFunction is false,
+      // so it must be a function that was purged.
+      return true;
+    }
 
-    var fn = findFunction(name, USE_CACHE);
-    return fn != null;
+    return false;
   }
 
   private var _c:ClassDecl;
