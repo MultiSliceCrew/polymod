@@ -716,6 +716,18 @@ class TestMain
     M.fire("loop");
     assertTrue(M.count() == 1, "loops end");
     M.clear();
+    warnings.resize(0);
+    M.action("tint", (value, args) -> log.push("tint"));
+    M.load('{"on": "two", "do": {"say": "a", "tint": "red"}}', "two.json", "one");
+    assertTrue(warnings.length == 1 && warnings[0].indexOf("say, tint") != -1, "a step with two actions is explained");
+    log = [];
+    M.allow = owner -> owner != "one";
+    M.fire("two");
+    assertEquals(0, log.length);
+    M.allow = null;
+    M.fire("two");
+    assertEquals(1, log.length);
+    M.clear();
     M.setGlobals(null);
   }
 

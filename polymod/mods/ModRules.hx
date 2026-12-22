@@ -253,9 +253,15 @@ class ModRules
     if (!JsonMerge.isObject(step)) return null;
     final named:Dynamic = Reflect.field(step, 'action');
     if (Std.isOfType(named, String)) return hasAction(named) ? {name: (named : String).toLowerCase(), value: Reflect.field(step, 'value')} : null;
-    for (key in Reflect.fields(step))
-      if (hasAction(key)) return {name: key.toLowerCase(), value: Reflect.field(step, key)};
-    return null;
+    final names:Array<String> = actionsIn(step);
+    return names.length == 0 ? null : {name: names[0].toLowerCase(), value: Reflect.field(step, names[0])};
+  }
+
+  static function actionsIn(step:Dynamic):Array<String>
+  {
+    final result:Array<String> = Reflect.fields(step).filter(hasAction);
+    result.sort(Reflect.compare);
+    return result;
   }
 
   @:allow(polymod.mods.ModRule)
@@ -269,7 +275,12 @@ class ModRules
         for (problem in stepProblems(step)) result.push(problem);
         continue;
       }
-      if (readStep(step) != null) continue;
+      if (readStep(step) != null)
+      {
+        final several:Array<String> = JsonMerge.isObject(step) && !Std.isOfType(step.action, String) ? actionsIn(step) : [];
+        if (several.length > 1) result.push('${haxe.Json.stringify(step)} has more than one action (${several.join(', ')}), make a step for each one');
+        continue;
+      }
       final names:Array<String> = Std.isOfType(step, String) ? [(step : String).trim().split(' ')[0]] : (JsonMerge.isObject(step) ? (Std.isOfType(step.action, String) ? [step.action] : Reflect.fields(step)) : []);
       final close:Null<String> = names.length > 0 ? closest(names[0], actionNames()) : null;
       result.push('there is no action in ${haxe.Json.stringify(step)}' + (close != null ? ', did you mean "$close"?' : ''));
