@@ -1,6 +1,24 @@
 package polymod.hscript._internal;
 
+import polymod.hscript._internal.PolymodCppiaLoader.CppiaOutline;
 import polymod.hscript._internal.PolymodCppiaScanner.CppiaScan;
+
+typedef CppiaModuleInfo =
+{
+  var path:String;
+
+  var classes:Array<String>;
+
+  var declared:Array<String>;
+
+  var version:String;
+
+  var bytes:Int;
+
+  var loadTime:Float;
+
+  var dependencies:Array<String>;
+}
 
 /**
  * A class reference backed by a compiled cppia class instead of a parsed script.
@@ -151,6 +169,8 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
         continue;
       }
 
+      runHook(loaded, UNLOAD_HOOK);
+
       if (!unloadModule(loaded, path)) continue;
 
       loadedModules.remove(path);
@@ -176,6 +196,85 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
         'Failed to unload compiled script "$path": $e. Its code stays in memory until the game restarts.', SCRIPT_RUNTIME);
       return false;
     }
+  }
+
+  public static inline var LOAD_HOOK:String = 'onScriptLoad';
+
+  public static inline var UNLOAD_HOOK:String = 'onScriptUnload';
+
+  static var heldHooks:Null<Array<LoadedCppiaModule>> = null;
+
+  @:allow(polymod.hscript._internal.PolymodCppiaLoader)
+  static function holdLoadHooks():Void
+  {
+    if (heldHooks == null) heldHooks = [];
+  }
+
+  @:allow(polymod.hscript._internal.PolymodCppiaLoader)
+  static function runLoadHooks():Void
+  {
+    var waiting:Null<Array<LoadedCppiaModule>> = heldHooks;
+    heldHooks = null;
+    if (waiting == null) return;
+    for (loaded in waiting)
+      runHook(loaded, LOAD_HOOK);
+  }
+
+  static function runHook(loaded:LoadedCppiaModule, hook:String):Void
+  {
+    for (i in 0...loaded.refs.length)
+    {
+      try
+      {
+        var fn:Dynamic = Type.getClassFields(loaded.refs[i]).contains(hook) ? Reflect.field(loaded.refs[i], hook) : null;
+        if (fn != null && Reflect.isFunction(fn)) Reflect.callMethod(loaded.refs[i], fn, []);
+      }
+      catch (e:Dynamic)
+      {
+        Polymod.error(SCRIPT_RUNTIME_EXCEPTION, 'Compiled class (${loaded.names[i]}) threw in "$hook": $e', SCRIPT_RUNTIME);
+      }
+    }
+  }
+
+  public static function listModules():Array<CppiaModuleInfo>
+  {
+    var result:Array<CppiaModuleInfo> = [
+      for (path => loaded in loadedModules)
+        {
+          path: path,
+          classes: loaded.names.copy(),
+          declared: loaded.outline != null ? loaded.outline.provides.copy() : loaded.names.copy(),
+          version: loaded.version,
+          bytes: loaded.bytes,
+          loadTime: loaded.loadTime,
+          dependencies: [for (from in loaded.dependencies.keys()) from]
+        }
+    ];
+    result.sort((a, b) -> Reflect.compare(a.path, b.path));
+    return result;
+  }
+
+  public static function listCppiaClassesImplementing(interfacePath:String):Array<String>
+  {
+    var parents:Map<String, Array<String>> = new Map<String, Array<String>>();
+    for (loaded in loadedModules)
+    {
+      if (loaded.outline == null) continue;
+      for (name => related in loaded.outline.parents)
+        parents.set(name, related);
+    }
+
+    function reaches(name:String, depth:Int):Bool
+    {
+      if (depth > 64 || !parents.exists(name)) return false;
+      for (parent in parents.get(name))
+        if (parent == interfacePath || reaches(parent, depth + 1)) return true;
+      return false;
+    }
+
+    var result:Array<String> = [for (name in registry.keys()) if (reaches(name, 0)) name];
+    result.sort(Reflect.compare);
+    return result;
   }
 
   public static function listCppiaClasses():Array<String>
@@ -282,6 +381,13 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
     return null;
   }
 
+  static function withReplacement(name:String):String
+  {
+    var replacement:Null<Class<Dynamic>> = PolymodScriptClass.importOverrides.get(name);
+    var other:Null<String> = replacement == null ? null : Type.getClassName(replacement);
+    return other == null || other == name ? name : '$name (use $other instead)';
+  }
+
   /**
    * Check a compiled script against the blacklist before any of it runs.
    * @return The denied names it references, or null if the file could not be read at all.
@@ -343,6 +449,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
   /**
    * Turn a name out of a compiled script's type table into one the game can compare.
    */
+  @:allow(polymod.hscript._internal.PolymodCppiaLoader)
   static function normalizeTypeName(raw:String):String
   {
     if (raw == null) return '';
@@ -623,7 +730,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
     if (denied.length > 0)
     {
       Polymod.error(SCRIPT_PARSE_FAILED,
-        'Compiled script "$path" references ${denied.length == 1 ? "a class" : "classes"} that mods are not allowed to use: ${denied.join(", ")}. It will not be loaded.',
+        'Compiled script "$path" references ${denied.length == 1 ? "a class" : "classes"} that mods are not allowed to use: ${denied.map(withReplacement).join(", ")}. It will not be loaded.',
         SCRIPT_RUNTIME);
       return [];
     }
@@ -667,6 +774,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
     }
 
     var module:cpp.cppia.Module = null;
+    var startedAt:Float = haxe.Timer.stamp();
 
     trace('[cppia] reading "$path" (${data.length} bytes)...');
 
@@ -676,7 +784,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
     }
     catch (e:Dynamic)
     {
-      Polymod.error(SCRIPT_PARSE_FAILED, 'Failed to read compiled script "$path": $e', SCRIPT_RUNTIME);
+      Polymod.error(SCRIPT_PARSE_FAILED, 'Failed to read compiled script "$path": $e${missingHint(data, path)}', SCRIPT_RUNTIME);
       return [];
     }
 
@@ -694,7 +802,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
     }
     catch (e:Dynamic)
     {
-      Polymod.error(SCRIPT_PARSE_FAILED, 'Failed to boot compiled script "$path": $e', SCRIPT_RUNTIME);
+      Polymod.error(SCRIPT_PARSE_FAILED, 'Failed to boot compiled script "$path": $e${missingHint(data, path)}', SCRIPT_RUNTIME);
       return [];
     }
 
@@ -732,10 +840,12 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
       return [];
     }
 
+    var version:String = earlyStamp ?? Std.string(Reflect.field(manifest, 'gameVersion'));
+
     // Scripts built before the early stamp existed only carry gameVersion.
     if (earlyStamp == null)
     {
-      var stamp:String = Std.string(Reflect.field(manifest, 'gameVersion'));
+      var stamp:String = version;
       if (!versionAccepted(stamp)) reportVersionMismatch(path, stamp);
     }
 
@@ -783,13 +893,22 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
 
     if (previous != null)
     {
+      runHook(previous, UNLOAD_HOOK);
       unloadModule(previous, path);
       loadedModules.remove(path);
     }
 
     var loaded:LoadedCppiaModule = new LoadedCppiaModule(signature, registered, registeredRefs, module);
+    loaded.version = version;
+    loaded.bytes = data.length;
+    loaded.loadTime = (haxe.Timer.stamp() - startedAt) * 1000;
+    loaded.outline = PolymodCppiaLoader.outline(data, path);
     recordDependencies(loaded, path, types);
     loadedModules.set(path, loaded);
+
+    if (heldHooks != null) heldHooks.push(loaded);
+    else
+      runHook(loaded, LOAD_HOOK);
 
     trace('[cppia] loaded "$path" providing ${registered.join(", ")}, declaring ${moduleClasses.join(", ")}');
 
@@ -797,6 +916,14 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
     #else
     return [];
     #end
+  }
+
+  static function missingHint(data:haxe.io.Bytes, path:String):String
+  {
+    var missing:Array<String> = PolymodCppiaLoader.missingTypes(data, path);
+    if (missing.length == 0) return '';
+    var shown:Array<String> = missing.slice(0, 5);
+    return '. This game does not have ${shown.join(", ")}${missing.length > shown.length ? " and ${missing.length - shown.length} more" : ""}, so the script may be for another version or need another mod';
   }
 
   final clsName:String;
@@ -934,7 +1061,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
   }
 }
 
-@:headerInclude("hx/Scriptable.h")
+#if (hxcpp && POLYMOD_CPPIA) @:headerInclude("hx/Scriptable.h") #end
 private class LoadedCppiaModule
 {
   public final signature:String;
@@ -946,6 +1073,11 @@ private class LoadedCppiaModule
 
   static var loadCount:Int = 0;
   public final dependencies:Map<String, Int> = new Map<String, Int>();
+
+  public var version:String = '';
+  public var bytes:Int = 0;
+  public var loadTime:Float = 0;
+  public var outline:Null<CppiaOutline> = null;
 
   #if (hxcpp && POLYMOD_CPPIA)
   var module:Null<cpp.cppia.Module>;

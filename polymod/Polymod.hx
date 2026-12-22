@@ -1087,6 +1087,7 @@ class Polymod
 
       cppiaPaths = polymod.hscript._internal.PolymodCPPIATarget.select(cppiaPaths);
 
+      var files:Array<polymod.hscript._internal.PolymodCppiaLoader.CppiaFile> = [];
       for (binaryPath in cppiaPaths)
       {
         var path = binaryPath;
@@ -1120,14 +1121,12 @@ class Polymod
           continue;
         }
 
-        var registered = polymod.hscript._internal.PolymodCppiaClassReference.registerModule(data, path);
-        results.set(path, registered.length > 0);
-
-        if (registered.length == 0)
-        {
-          Polymod.warning(SCRIPT_PARSE_FAILED, 'Compiled script "$path" registered no classes, so nothing in it can be used.', SCRIPT_RUNTIME);
-        }
+        files.push({path: path, data: data});
       }
+
+      for (path => loaded in polymod.hscript._internal.PolymodCppiaLoader.loadAll(files))
+        results.set(path, loaded);
+
       polymod.hscript._internal.PolymodCppiaClassReference.unloadInactiveModules();
     }
     #end
@@ -1144,6 +1143,20 @@ class Polymod
       cppiaPaths = polymod.hscript._internal.PolymodCPPIATarget.select(cppiaPaths);
 
       var futures:Array<lime.app.Future<Bool>> = [];
+      var files:Array<polymod.hscript._internal.PolymodCppiaLoader.CppiaFile> = [];
+      var promises:Map<String, lime.app.Promise<Bool>> = [];
+      var order:Array<String> = [];
+      var remaining:Int = 1;
+
+      function settle():Void
+      {
+        remaining--;
+        if (remaining > 0) return;
+        files.sort((a, b) -> order.indexOf(a.path) - order.indexOf(b.path));
+        for (path => loaded in polymod.hscript._internal.PolymodCppiaLoader.loadAll(files))
+          promises.get(path).complete(loaded);
+      }
+
       for (binaryPath in cppiaPaths)
       {
         var path:String = binaryPath;
@@ -1167,23 +1180,15 @@ class Polymod
         var promise = new lime.app.Promise<Bool>();
 
         futures.push(promise.future);
+        order.push(path);
+        remaining++;
         try
         {
           Polymod.assetLibrary.loadBytes(path).onComplete((bytes:Bytes) ->
           {
-            try
-            {
-              var registered = polymod.hscript._internal.PolymodCppiaClassReference.registerModule(bytes, path);
-              if (registered.length == 0)
-              {
-                Polymod.warning(SCRIPT_PARSE_FAILED, 'Compiled script "$path" registered no classes, so nothing in it can be used.', SCRIPT_RUNTIME);
-              }
-              promise.complete(true);
-            }
-            catch (e)
-            {
-              promise.error(e);
-            }
+            files.push({path: path, data: bytes});
+            promises.set(path, promise);
+            settle();
           }).onError((err) ->
             {
               if (err == '404')
@@ -1199,15 +1204,18 @@ class Polymod
                 Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
               }
               promise.error(err);
+              settle();
             });
         }
         catch (e:Dynamic)
         {
           Polymod.error(SCRIPT_NOT_FOUND, 'Could not read compiled script "$path": $e');
           promise.error(e);
+          settle();
           continue;
         }
       }
+      settle();
       return futures;
     }
   }

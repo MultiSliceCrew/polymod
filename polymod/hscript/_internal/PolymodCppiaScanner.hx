@@ -113,6 +113,11 @@ class PolymodCppiaScanner
     return scan(data).types;
   }
 
+  public static function scanDeclarations(data:haxe.io.Bytes):CppiaScan
+  {
+    return scan(data, new Map<String, Bool>(), false, true);
+  }
+
   /**
    * Read a compiled script's header, and scan it.
    * @param data The file.
@@ -120,7 +125,7 @@ class PolymodCppiaScanner
    * @param wantGlobals Whether to also record calls to hxcpp builtins.
    * @throws String if the file is not a cppia we can read.
    */
-  public static function scan(data:haxe.io.Bytes, ?wantedFields:Map<String, Bool>, wantGlobals:Bool = false):CppiaScan
+  public static function scan(data:haxe.io.Bytes, ?wantedFields:Map<String, Bool>, wantGlobals:Bool = false, wantDeclarations:Bool = false):CppiaScan
   {
     if (data == null || data.length == 0) throw 'empty file';
 
@@ -169,7 +174,7 @@ class PolymodCppiaScanner
     }
 
     // Nothing this module could name is worth looking at, so the body never has to be read.
-    if (!wantedAny && !needGlobals) return result;
+    if (!wantedAny && !needGlobals && !wantDeclarations) return result;
 
     walk(reader, result, wantedIds, needGlobals);
     return result;
