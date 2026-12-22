@@ -17,6 +17,7 @@ import lime.app.Future;
 #if openfl
 import openfl.text.Font;
 #end
+import polymod.fs.ModFileIndex;
 import polymod.util.ThreadSafety.SafeMap;
 
 using StringTools;
@@ -62,6 +63,8 @@ class PolymodAssetLibrary
   var ignoredFilesCache:SafeMap<Bool>;
   // Cache for file existence checks
   var fileExistsCache:SafeMap<Bool>;
+  var fileIndexes:Map<String, ModFileIndex> = [];
+  var modVariants:Map<String, Array<String>> = [];
   // Cache for asset types to avoid repeated extension parsing
   var assetTypeCache:SafeMap<PolymodAssetType>;
   // Pre-built list of all available files across all mods
@@ -183,7 +186,7 @@ class PolymodAssetLibrary
     while (i-- > 0)
     {
       final dir:String = modDirs[i];
-      if (cachedFileSystemExists(Util.pathJoin(dir, stripped)) || variantPath(dir, stripped) != null) return null;
+      if (modHasFile(dir, stripped) || variantPath(dir, stripped) != null) return null;
       final map:Null<Map<String, String>> = redirects.get(dir);
       if (map != null && map.exists(stripped)) return map.get(stripped);
       final folders:Null<Array<{from:String, to:String}>> = folderRedirects.get(dir);
@@ -379,16 +382,20 @@ class PolymodAssetLibrary
       var f:Int = folders.length;
       while (f-- > 0)
       {
-        final path:String = Util.pathJoin(modDir, Util.pathJoin(folders[f], stripped));
-        if (cachedFileSystemExists(path)) return path;
+        final inside:String = Util.pathJoin(folders[f], stripped);
+        if (modHasFile(modDir, inside)) return Util.pathJoin(modDir, inside);
       }
     }
     final list:Array<String> = PolymodConfig.variants;
+    if (list.length == 0) return null;
+    final present:Null<Array<String>> = indexOf(modDir) == null ? null : modVariants.get(modDir);
+    if (present != null && present.length == 0) return null;
     var i:Int = list.length;
     while (i-- > 0)
     {
-      final path:String = Util.pathJoin(modDir, Util.pathJoin(Util.pathJoin(PolymodConfig.variantRoot, list[i]), stripped));
-      if (cachedFileSystemExists(path)) return path;
+      if (present != null && !present.contains(list[i].toLowerCase())) continue;
+      final inside:String = Util.pathJoin(Util.pathJoin(PolymodConfig.variantRoot, list[i]), stripped);
+      if (modHasFile(modDir, inside)) return Util.pathJoin(modDir, inside);
     }
     return null;
   }
@@ -559,6 +566,7 @@ class PolymodAssetLibrary
 
   public function forget(ids:Array<String>, structural:Bool = false):Void
   {
+    if (structural) refreshIndexes(ids);
     for (id in ids)
     {
       var stripped:String = stripAssetsPrefix(unscope(id));
@@ -589,6 +597,25 @@ class PolymodAssetLibrary
       ignoredFilesCache.clear();
       assetTypeCache.clear();
       allFilesCache = null;
+    }
+  }
+
+  function refreshIndexes(ids:Array<String>):Void
+  {
+    if (Std.isOfType(fileSystem, polymod.fs.CachedFileSystem)) (cast fileSystem : polymod.fs.CachedFileSystem).clear();
+    for (index in fileIndexes)
+    {
+      final added:Array<String> = [];
+      final removed:Array<String> = [];
+      for (id in ids)
+      {
+        final stripped:String = stripAssetsPrefix(unscope(id));
+        final path:String = Util.pathJoin(index.root, stripped);
+        if (!fileSystem.exists(path)) removed.push(stripped);
+        else if (!fileSystem.isDirectory(path)) added.push(stripped);
+      }
+      index.update(added, removed);
+      indexVariants(index);
     }
   }
 
@@ -683,6 +710,8 @@ class PolymodAssetLibrary
 
   function clearCaches():Void
   {
+    fileIndexes = [];
+    modVariants = [];
     dirCache.clear();
     ignoredFilesCache.clear();
     fileExistsCache.clear();
@@ -1289,8 +1318,8 @@ class PolymodAssetLibrary
   {
     var index:Int = modIds.indexOf(scope.modId);
     if (index < 0 || index >= modDirs.length) return null;
-    var path:String = Util.pathJoin(modDirs[index], stripAssetsPrefix(scope.id));
-    return cachedFileSystemExists(path) ? path : null;
+    var stripped:String = stripAssetsPrefix(scope.id);
+    return modHasFile(modDirs[index], stripped) ? Util.pathJoin(modDirs[index], stripped) : null;
   }
 
   public function check(id:String, ?type:PolymodAssetType):Bool
@@ -1367,7 +1396,7 @@ class PolymodAssetLibrary
     while (f-- > 0)
     {
       var index:Int = modDirs.indexOf(focusDirs[f]);
-      if (index >= 0 && index < modIds.length && cachedFileSystemExists(Util.pathJoin(focusDirs[f], idStripped))) return modIds[index];
+      if (index >= 0 && index < modIds.length && modHasFile(focusDirs[f], idStripped)) return modIds[index];
     }
 
     var redirected:Null<String> = redirectOf(idStripped);
@@ -1377,7 +1406,7 @@ class PolymodAssetLibrary
     while (i-- > 0)
     {
       if (i >= modIds.length) continue;
-      if (cachedFileSystemExists(Util.pathJoin(modDirs[i], idStripped))) return modIds[i];
+      if (modHasFile(modDirs[i], idStripped)) return modIds[i];
       if (hasOverlays() && variantPath(modDirs[i], idStripped) != null) return modIds[i];
     }
     return null;
@@ -1439,7 +1468,7 @@ class PolymodAssetLibrary
         var filePath = Util.pathJoin(modDir, idStripped);
         var variant:Null<String> = hasOverlays() ? variantPath(modDir, idStripped) : null;
         if (variant != null) result = variant;
-        else if (cachedFileSystemExists(filePath)) result = filePath;
+        else if (modHasFile(modDir, idStripped)) result = filePath;
       }
     }
     if (!resultLocalized)
@@ -1449,7 +1478,7 @@ class PolymodAssetLibrary
         var focusPath = Util.pathJoin(focusDir, idStripped);
         var focusVariant:Null<String> = hasOverlays() ? variantPath(focusDir, idStripped) : null;
         if (focusVariant != null) result = focusVariant;
-        else if (cachedFileSystemExists(focusPath)) result = focusPath;
+        else if (modHasFile(focusDir, idStripped)) result = focusPath;
       }
     }
     return result;
@@ -1477,6 +1506,76 @@ class PolymodAssetLibrary
     return null;
   }
 
+  public function indexOf(modDir:String):Null<ModFileIndex>
+  {
+    if (!PolymodConfig.fileIndex) return null;
+    final known:Null<ModFileIndex> = fileIndexes.get(modDir);
+    if (known != null || !modDirs.contains(modDir)) return known;
+    try
+    {
+      buildFileIndex(modDir, fileSystem.readDirectoryRecursive(modDir) ?? []);
+    }
+    catch (e:Dynamic)
+    {
+      return null;
+    }
+    return fileIndexes.get(modDir);
+  }
+
+  public function modHasFile(modDir:String, stripped:String):Bool
+  {
+    final index:Null<ModFileIndex> = isPlainPath(stripped) ? indexOf(modDir) : null;
+    return index != null ? index.exists(stripped) : cachedFileSystemExists(Util.pathJoin(modDir, stripped));
+  }
+
+  static function isPlainPath(path:String):Bool
+  {
+    if (path.length == 0) return false;
+    final first:Null<Int> = path.charCodeAt(0);
+    if (first == '/'.code || first == '.'.code) return false;
+    if (first == '_'.code && path.startsWith('_polymod')) return false;
+    return path.indexOf('\\') < 0 && path.indexOf('//') < 0 && path.indexOf('/.') < 0 && path.charCodeAt(path.length - 1) != '/'.code;
+  }
+
+  function buildFileIndex(modDir:String, files:Array<String>):Void
+  {
+    if (!PolymodConfig.fileIndex) return;
+    final index:ModFileIndex = new ModFileIndex(modDir, files, ignoresCase());
+    final next:Map<String, ModFileIndex> = fileIndexes.copy();
+    next.set(modDir, index);
+    fileIndexes = next;
+    indexVariants(index);
+  }
+
+  function indexVariants(index:ModFileIndex):Void
+  {
+    final found:Array<String> = [];
+    if (index.isFolder(PolymodConfig.variantRoot))
+    {
+      for (file in index.list(PolymodConfig.variantRoot))
+      {
+        final rest:String = file.substr(PolymodConfig.variantRoot.length + 1);
+        final slash:Int = rest.indexOf('/');
+        if (slash <= 0) continue;
+        final name:String = rest.substr(0, slash).toLowerCase();
+        if (!found.contains(name)) found.push(name);
+      }
+    }
+    final next:Map<String, Array<String>> = modVariants.copy();
+    next.set(index.root, found);
+    modVariants = next;
+  }
+
+  function ignoresCase():Bool
+  {
+    #if sys
+    final inner:IFileSystem = Std.isOfType(fileSystem, polymod.fs.CachedFileSystem) ? (cast fileSystem : polymod.fs.CachedFileSystem).inner : fileSystem;
+    return Std.isOfType(inner, polymod.fs.SysFileSystem);
+    #else
+    return false;
+    #end
+  }
+
   function cachedFileSystemExists(path:String):Bool
   {
     if (fileExistsCache.exists(path))
@@ -1491,8 +1590,11 @@ class PolymodAssetLibrary
 
   function checkExists(id:String):Bool
   {
-    if (isAssetExcluded(id)) return false;
+    return hasInMods(id) && !isAssetExcluded(id);
+  }
 
+  function hasInMods(id:String):Bool
+  {
     id = stripAssetsPrefix(id);
     var redirected:Null<String> = redirectOf(id);
     if (redirected != null) return checkExists(redirected);
@@ -1508,11 +1610,7 @@ class PolymodAssetLibrary
       // Else, FireTongue not enabled.
       #end
 
-      var filePath = Util.pathJoin(modDir, id);
-      if (cachedFileSystemExists(filePath))
-      {
-        return true;
-      }
+      if (modHasFile(modDir, id)) return true;
     }
     // The loop didn't find it.
     return false;
@@ -1638,6 +1736,7 @@ class PolymodAssetLibrary
 
     all ??= [];
 
+    buildFileIndex(modDir, all);
     loadRedirects(modDir);
     loadConditions(modDir, all);
 

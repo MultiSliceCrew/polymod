@@ -5,6 +5,7 @@ import polymod.Polymod.ModMetadata;
 import polymod.Polymod.PolymodErrorOrigin;
 import polymod.fs.PolymodFileSystem.IFileSystem;
 import polymod.fs.PolymodFileSystem.PolymodFileSystemParams;
+import polymod.mods.ModProblems;
 import polymod.util.Util;
 import polymod.util.VersionUtil;
 import thx.semver.VersionRule;
@@ -149,6 +150,7 @@ abstract class BaseFileSystem implements IFileSystem
 
     var result:Array<ModMetadata> = [];
     var locations:Map<String, String> = [];
+    ModProblems.clear(null, DUPLICATE);
 
     // Read every directory on every scan, so a mod is never skipped because of a stale cached location.
     var dirsInModRoot:Array<String> = readDirectory(modRoot).copy();
@@ -168,9 +170,11 @@ abstract class BaseFileSystem implements IFileSystem
         continue;
       }
 
+      ModProblems.clear(meta.id, API_VERSION);
       if (!meta.isCompatible(apiVersionRule))
       {
         // Incompatible mod metadata there.
+        ModProblems.report(meta.id, API_VERSION, 'Made for the modding version ${meta.apiVersion.toString()}, and this game uses ${apiVersionRule.toString()}.', true);
         Polymod.warning(
           MOD_API_VERSION_MISMATCH,
           'Mod "${modDir}" is not compatible with API version "${apiVersionRule.toString()}", got "${meta.apiVersion.toString()}"',
@@ -181,6 +185,7 @@ abstract class BaseFileSystem implements IFileSystem
 
       if (locations.exists(meta.id))
       {
+        ModProblems.report(modDir, DUPLICATE, 'It has the same ID as "${locations.get(meta.id)}" ("${meta.id}"), so only one of them is used.', true);
         Polymod.warning(
           MOD_ID_DUPLICATE,
           'Mod "${modDir}" uses the id "${meta.id}" that "${locations.get(meta.id)}" already has, so it was skipped',
@@ -253,28 +258,47 @@ abstract class BaseFileSystem implements IFileSystem
         meta.dirName = dir;
         meta.modPath = modPath;
 
-        var iconFile = getModIconPath(modPath, origin);
-
-        if (iconFile != null && exists(iconFile))
-        {
-          var iconBytes:Null<Bytes> = getFileBytes(iconFile);
-
-          if (iconBytes == null)
-          {
-            Polymod.warning(MOD_MISSING_ICON, 'Could not obtain mod icon data from file: $iconFile', origin);
-          }
-          else
-          {
-            meta.icon = iconBytes;
-            meta.iconPath = iconFile;
-          }
-        }
+        loadIcon(meta, modPath, origin);
 
         return dir;
       }
     }
     Polymod.error(MOD_MISSING_ID, 'Could not find mod with ID: $modId', origin);
     return null;
+  }
+
+  function loadIcon(meta:ModMetadata, modPath:String, ?origin:PolymodErrorOrigin):Void
+  {
+    ModProblems.clear(meta.id, ICON);
+    var iconFile:Null<String> = getModIconPath(modPath, origin);
+    if (iconFile == null) return;
+
+    var iconBytes:Null<Bytes> = null;
+    try
+    {
+      iconBytes = getFileBytes(iconFile);
+    }
+    catch (e:Dynamic)
+    {
+      Polymod.warning(MOD_MISSING_ICON, 'Could not read the mod icon $iconFile: $e', origin);
+      return;
+    }
+    if (iconBytes == null)
+    {
+      Polymod.warning(MOD_MISSING_ICON, 'Could not obtain mod icon data from file: $iconFile', origin);
+      return;
+    }
+
+    var problem:Null<String> = PolymodConfig.checkIcons ? polymod.util.ImageInfo.problem(iconBytes, PolymodConfig.maxIconSize) : null;
+    if (problem != null)
+    {
+      Polymod.warning(MOD_INVALID_ICON, 'The icon $iconFile was left out: $problem', origin);
+      ModProblems.report(meta.id, ICON, 'The icon can\'t be used: $problem.');
+      return;
+    }
+
+    meta.icon = iconBytes;
+    meta.iconPath = iconFile;
   }
 
   function getModIconPath(modPath:String, ?origin:PolymodErrorOrigin):Null<String>
@@ -334,14 +358,27 @@ abstract class BaseFileSystem implements IFileSystem
       }
       else
       {
-        var metaText:Null<String> = getFileContent(metaFile);
+        ModProblems.clear(dirName, METADATA);
+        var metaText:Null<String> = null;
+        try
+        {
+          metaText = getFileContent(metaFile);
+        }
+        catch (e:Dynamic) {}
         if (metaText == null || metaText == '')
         {
           Polymod.warning(MOD_MISSING_METADATA, 'Could not read mod metadata file for mod "$dirName"', origin);
+          ModProblems.report(dirName, METADATA, metaText == null ? '${PolymodConfig.modMetadataFile} can\'t be read.' : '${PolymodConfig.modMetadataFile} is empty.', true);
           return null;
         }
 
         meta = ModMetadata.fromJsonStr(metaText, origin);
+        if (meta == null)
+        {
+          var reason:Null<String> = polymod.format.JsonTolerant.problem(metaText);
+          if (reason == null) reason = StringTools.startsWith(StringTools.trim(polymod.format.JsonTolerant.clean(metaText)), '{') ? 'one of the fields has a wrong value' : 'it has to start with { and end with }';
+          ModProblems.report(dirName, METADATA, '${PolymodConfig.modMetadataFile} is wrong, $reason.', true);
+        }
       }
 
       if (meta == null)
@@ -353,22 +390,7 @@ abstract class BaseFileSystem implements IFileSystem
       meta.dirName = dirName;
       meta.modPath = modPath;
 
-      var iconFile = getModIconPath(modPath, origin);
-
-      if (iconFile != null && exists(iconFile))
-      {
-        var iconBytes:Null<Bytes> = getFileBytes(iconFile);
-
-        if (iconBytes == null)
-        {
-          Polymod.warning(MOD_MISSING_ICON, 'Could not obtain mod icon data from file: $iconFile', origin);
-        }
-        else
-        {
-          meta.icon = iconBytes;
-          meta.iconPath = iconFile;
-        }
-      }
+      loadIcon(meta, modPath, origin);
 
       return meta;
     }

@@ -2020,7 +2020,7 @@ class ModMetadata
 
   function get_author()
   {
-    if (contributors.length > 0)
+    if (contributors != null && contributors.length > 0)
     {
       return contributors[0].name;
     }
@@ -2029,6 +2029,7 @@ class ModMetadata
 
   function set_author(v):String
   {
+    if (contributors == null) contributors = [];
     if (contributors.length == 0)
     {
       contributors.push({
@@ -2130,7 +2131,13 @@ class ModMetadata
     }
     catch (msg:Dynamic)
     {
-      Polymod.error(MOD_METADATA_PARSE_FAILED, 'Error parsing mod metadata file: (${msg})', origin);
+      Polymod.error(MOD_METADATA_PARSE_FAILED, 'Error parsing mod metadata file: (${polymod.format.JsonTolerant.problem(str) ?? Std.string(msg)})', origin);
+      return null;
+    }
+
+    if (json == null || !Reflect.isObject(json) || Std.isOfType(json, String) || Std.isOfType(json, Array))
+    {
+      Polymod.error(MOD_METADATA_PARSE_FAILED, 'Error parsing mod metadata file: It has to start with { and end with }.', origin);
       return null;
     }
 
@@ -2139,7 +2146,7 @@ class ModMetadata
     m.title = JsonHelp.str(json, 'title');
     m.description = JsonHelp.str(json, 'description');
     m._author = JsonHelp.str(json, 'author');
-    m.contributors = JsonHelp.arrType(json, 'contributors');
+    m.contributors = readContributors(json);
     m.homepage = JsonHelp.str(json, 'homepage');
     var apiVersionStr = JsonHelp.str(json, 'api_version');
     var modVersionStr = JsonHelp.str(json, 'mod_version');
@@ -2188,6 +2195,32 @@ class ModMetadata
     }
 
     return m;
+  }
+
+  static function readContributors(json:Dynamic):Array<ModContributor>
+  {
+    var value:Dynamic = Reflect.field(json, 'contributors');
+    if (value == null) return [];
+    var items:Array<Dynamic> = Std.isOfType(value, Array) ? value : (Std.isOfType(value, String) ? (value : String).split(',') : [value]);
+    var result:Array<ModContributor> = [];
+    for (item in items)
+    {
+      if (item == null) continue;
+      if (!Reflect.isObject(item) || Std.isOfType(item, String))
+      {
+        var name:String = StringTools.trim(Std.string(item));
+        if (name.length > 0) result.push({name: name});
+        continue;
+      }
+      var entry:ModContributor = {name: JsonHelp.str(item, 'name', 'Unknown')};
+      for (field in ['role', 'email', 'url'])
+      {
+        var text:String = JsonHelp.str(item, field);
+        if (text != '') Reflect.setField(entry, field, text);
+      }
+      result.push(entry);
+    }
+    return result;
   }
 
   public static function generate(dirName:String):ModMetadata
@@ -2387,6 +2420,8 @@ enum abstract PolymodErrorCode(String) from String to String
    * - The default location for icons is `_polymod_icon.png`.
    */
   public var MOD_MISSING_ICON:String = 'mod_missing_icon';
+
+  public var MOD_INVALID_ICON:String = 'mod_invalid_icon';
 
   /**
    * File data from an archived mod (like a ZIP mod) could not be read.

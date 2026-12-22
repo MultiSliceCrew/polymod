@@ -3,6 +3,7 @@ package polymod.fs;
 import haxe.io.Bytes;
 import polymod.Polymod;
 import polymod.fs.PolymodFileSystem.IFileSystem;
+import polymod.util.ThreadSafety.SafeMap;
 import thx.semver.VersionRule;
 #if lime
 import lime.app.Future;
@@ -28,17 +29,17 @@ class CachedFileSystem implements IFileSystem
 
   public var maxTextFileBytes:Int = 512 * 1024;
 
-  final existsCache:Map<String, Bool> = [];
+  final existsCache:SafeMap<Bool> = new SafeMap<Bool>();
 
-  final directoryCache:Map<String, Bool> = [];
+  final directoryCache:SafeMap<Bool> = new SafeMap<Bool>();
 
-  final listCache:Map<String, Array<String>> = [];
+  final listCache:SafeMap<Array<String>> = new SafeMap<Array<String>>();
 
-  final recursiveCache:Map<String, Array<String>> = [];
+  final recursiveCache:SafeMap<Array<String>> = new SafeMap<Array<String>>();
 
-  final modListCache:Map<String, Array<String>> = [];
+  final modListCache:SafeMap<Array<String>> = new SafeMap<Array<String>>();
 
-  final textCache:Map<String, String> = [];
+  final textCache:SafeMap<String> = new SafeMap<String>();
 
   final textOrder:Array<String> = [];
 
@@ -66,9 +67,63 @@ class CachedFileSystem implements IFileSystem
 
   public function clearText():Void
   {
+    lock();
     textCache.clear();
     textOrder.resize(0);
     textBytes = 0;
+    unlock();
+  }
+
+  #if target.threaded
+  final mutex:sys.thread.Mutex = new sys.thread.Mutex();
+  #end
+
+  inline function lock():Void
+  {
+    #if target.threaded
+    mutex.acquire();
+    #end
+  }
+
+  inline function unlock():Void
+  {
+    #if target.threaded
+    mutex.release();
+    #end
+  }
+
+  function forgetText(path:String):Void
+  {
+    lock();
+    final text:Null<String> = textCache.get(path);
+    if (text != null)
+    {
+      textBytes -= text.length;
+      textCache.remove(path);
+      textOrder.remove(path);
+    }
+    unlock();
+  }
+
+  function rememberText(path:String, text:String):Void
+  {
+    lock();
+    if (!textCache.exists(path))
+    {
+      textCache.set(path, text);
+      textOrder.push(path);
+      textBytes += text.length;
+      var dropped:Int = 0;
+      while (textBytes > maxTextBytes && textOrder.length - dropped > 1)
+      {
+        final oldest:String = textOrder[dropped++];
+        final old:Null<String> = textCache.get(oldest);
+        if (old != null) textBytes -= old.length;
+        textCache.remove(oldest);
+      }
+      if (dropped > 0) textOrder.splice(0, dropped);
+    }
+    unlock();
   }
 
   public function invalidate(path:String):Void
@@ -78,12 +133,7 @@ class CachedFileSystem implements IFileSystem
     directoryCache.remove(path);
     listCache.remove(path);
     recursiveCache.remove(path);
-    if (textCache.exists(path))
-    {
-      textBytes -= textCache.get(path).length;
-      textCache.remove(path);
-      textOrder.remove(path);
-    }
+    forgetText(path);
     final parent:String = haxe.io.Path.directory(path);
     listCache.remove(parent);
     for (key in [for (key in recursiveCache.keys()) key])
@@ -200,26 +250,12 @@ class CachedFileSystem implements IFileSystem
       if (cached != null)
       {
         hits++;
-        textOrder.remove(path);
-        textOrder.push(path);
         return cached;
       }
     }
     misses++;
     final result:Null<String> = inner.getFileContent(path);
-    if (cacheText && result != null && result.length <= maxTextFileBytes)
-    {
-      textCache.set(path, result);
-      textOrder.push(path);
-      textBytes += result.length;
-      while (textBytes > maxTextBytes && textOrder.length > 1)
-      {
-        final oldest:String = textOrder.shift();
-        final text:Null<String> = textCache.get(oldest);
-        if (text != null) textBytes -= text.length;
-        textCache.remove(oldest);
-      }
-    }
+    if (cacheText && result != null && result.length <= maxTextFileBytes) rememberText(path, result);
     return result;
   }
 

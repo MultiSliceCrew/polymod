@@ -354,7 +354,7 @@ class LimeBackend implements IBackend
     }
 
     // Filter out duplicates.
-    arr = Util.filterUnique(arr);
+    arr = Util.uniqueTexts(arr);
 
     return arr;
   }
@@ -1132,12 +1132,12 @@ class LimeModLibrary extends LimeAssetLibrary
     var limeType:Null<AssetType> = requestedType != null ? cast(requestedType, AssetType) : null;
 
     var items:Array<String> = [];
+    var known:Map<String, Bool> = [];
 
     var addItem = (path:String) -> {
-      if (items.indexOf(path) == -1)
-      {
-        items.push(path);
-      }
+      if (known.exists(path)) return;
+      known.set(path, true);
+      items.push(path);
     };
 
     var libraryItems = p.typeLibraries.get(libraryId) ?? [];
@@ -1594,11 +1594,14 @@ class LimeCoreLibrary extends LimeAssetLibrary
     var fallbackList = (fallback != null) ? fallback.list(type) : [];
 
     var requestedType:Null<AssetType> = type != null ? cast(type, AssetType) : null;
-    var items = [];
+    var items:Array<String> = [];
+    var known:Map<String, Bool> = [];
 
     var addItem = (path:String) -> {
       // Only add unique items.
-      if (items.indexOf(path) == -1) items.push(path);
+      if (known.exists(path)) return;
+      known.set(path, true);
+      items.push(path);
     };
 
     for (id in fallbackList)
@@ -1625,7 +1628,7 @@ class LimeCoreLibrary extends LimeAssetLibrary
       addItem(prefixedId);
     }
 
-    return Util.filterUnique(items);
+    return items;
   }
 
   public override function load():Future<LimeAssetLibrary>

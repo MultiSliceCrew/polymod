@@ -31,6 +31,9 @@ class TestMain
     run("conditional folders", testConditionalFolders);
     run("json inheritance", testJsonExtends);
     run("quick replacement", testReplace);
+    run("file index", testReplace);
+    run("broken mods", testReplace);
+    run("dependency order", testReplace);
     run("mod registries", testRegistries);
     run("mod rules", testRules);
     run("mod permissions", testPermissions);
@@ -560,6 +563,163 @@ class TestMain
     initMods(files, ["top"]);
     library = polymod.backends.PolymodAssetLibrary.active;
     assertTrue(!library.check("assets/data/new.json"), "without the other mod its folder is off");
+  }
+
+  static function testFileIndex():Void
+  {
+    var index = new polymod.fs.ModFileIndex("mods/a", ["images/chars/BF.png", "images/chars/bf.xml", "data/x.json", "readme.md"], true);
+    assertEquals(4, index.count);
+    assertTrue(index.exists("images/chars/BF.png"), "exact file");
+    assertTrue(index.exists("Images/Chars/bf.PNG"), "letters don't matter");
+    assertEquals("images/chars/BF.png", index.resolve("images/CHARS/bf.png"));
+    assertTrue(index.isFolder("images/chars") && !index.isFile("images/chars"), "folders are known");
+    assertTrue(!index.exists("sounds/x.ogg") && !index.exists("images/chars/gf.png"), "missing files");
+    assertEquals("images/chars/bf.xml", index.list("images", "xml").join(","));
+    index.update(["sounds/x.ogg", "data/y.json"], ["images/chars"]);
+    assertTrue(index.exists("sounds/x.ogg") && index.exists("sounds") && !index.exists("images/chars/bf.xml") && !index.exists("images"), "update");
+    index.remove("data/x.json");
+    assertEquals("data/y.json,readme.md,sounds/x.ogg", index.list().join(","));
+    var strict = new polymod.fs.ModFileIndex("mods/a", ["images/BF.png"], false);
+    assertTrue(strict.exists("images/BF.png") && !strict.exists("images/bf.png"), "strict letters");
+
+    polymod.PolymodConfig.variants = ["mobile"];
+    initMods([
+      "base/images/a.png" => "a",
+      "top/images/b.png" => "b",
+      "top/_variants/mobile/images/a.png" => "mobile"
+    ], ["base", "top"]);
+    var library = polymod.backends.PolymodAssetLibrary.active;
+    assertEquals(2, library.indexOf("mods/base").count);
+    assertEquals("mods/top/_variants/mobile/images/a.png", library.file("assets/images/a.png"));
+    assertTrue(library.check("assets/images/b.png") && !library.check("assets/images/c.png"), "the library answers from the index");
+    assertTrue(library.modHasFile("mods/top", "_polymod_meta.json") && !library.check("assets/_polymod_meta.json"), "metadata is found but is not an asset");
+    library.clearCache();
+    assertTrue(library.check("assets/images/b.png"), "the index is made again after the cache is cleared");
+    addModFile(cast library.fileSystem, "mods/base/images/new.png", "new");
+    assertTrue(!library.check("assets/images/new.png"), "a file created later is not known");
+    library.forget(["assets/images/new.png"], true);
+    assertTrue(library.check("assets/images/new.png"), "until Polymod is told about it");
+    polymod.PolymodConfig.variants = [];
+
+    polymod.PolymodConfig.fileIndex = false;
+    initMods(["base/images/a.png" => "a"], ["base"]);
+    assertTrue(polymod.backends.PolymodAssetLibrary.active.indexOf("mods/base") == null, "the index can be turned off");
+    assertTrue(polymod.backends.PolymodAssetLibrary.active.check("assets/images/a.png"), "and files are still found");
+    polymod.PolymodConfig.fileIndex = true;
+  }
+
+  static function pngHeader(width:Int, height:Int, cut:Bool = false):haxe.io.Bytes
+  {
+    var out = new haxe.io.BytesOutput();
+    out.bigEndian = true;
+    for (b in [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) out.writeByte(b);
+    out.writeInt32(13);
+    out.writeString("IHDR");
+    out.writeInt32(width);
+    out.writeInt32(height);
+    for (b in [8, 6, 0, 0, 0, 0, 0, 0, 0]) out.writeByte(b);
+    if (!cut)
+    {
+      out.writeInt32(0);
+      out.writeString("IEND");
+      out.writeInt32(0);
+    }
+    return out.getBytes();
+  }
+
+  static function testBrokenMods():Void
+  {
+    var I = polymod.util.ImageInfo;
+    var header = I.read(pngHeader(64, 32));
+    assertTrue(header != null && header.format == "png" && header.width == 64 && header.height == 32, "png size");
+    assertTrue(I.read(pngHeader(64, 32, true)) == null, "a png that was cut");
+    assertTrue(I.read(pngHeader(0, 32)) == null, "a png without pixels");
+    assertEquals("the file is empty", I.problem(haxe.io.Bytes.alloc(0)));
+    assertTrue(I.problem(haxe.io.Bytes.ofString("this is not a picture at all")) != null, "text is not a picture");
+    assertTrue(I.problem(pngHeader(9000, 10), 4096).indexOf("too big") != -1, "too big");
+    var gif = haxe.io.Bytes.ofHex("4749463839610a0014008000000000" + "00ffffff" + "21f90400000000" + "00" + "2c000000000a00140000" + "0202");
+    assertTrue(I.read(gif.sub(0, 24)) == null, "a gif that ends before the picture");
+    assertEquals("gif 10x20", I.read(gif).format + " " + I.read(gif).width + "x" + I.read(gif).height);
+    var jpg = haxe.io.Bytes.ofHex("ffd8ffe000104a46494600010100000100010000ffc0001108003200640301220002110103110100ffd9");
+    assertEquals("jpg 100x50", I.read(jpg).format + " " + I.read(jpg).width + "x" + I.read(jpg).height);
+
+    var T = polymod.format.JsonTolerant;
+    assertTrue(T.problem('{"a": 1, // note\n "b": 2,}') == null, "comments and commas are fine");
+    assertEquals("the file is empty", T.problem("  "));
+    var wrong = T.problem('{\n  "a": 1\n  "b": 2\n}');
+    assertTrue(wrong != null && wrong.indexOf("line 3") == 0, 'the line of the mistake: $wrong');
+    var short = T.problem('{"a": [1, 2');
+    assertTrue(short != null, 'cut file: $short');
+
+    var M = polymod.Polymod.ModMetadata;
+    var odd = M.fromJsonStr('{"title": 5, "description": ["one", "two"], "contributors": "Ana, Beto", "dependencies": ["lib"], "loadAfter": "x", "api_version": 1, "mod_version": "v2"}');
+    assertTrue(odd != null, "odd values are accepted");
+    assertEquals("5", odd.title);
+    assertEquals("one\ntwo", odd.description);
+    assertEquals(2, odd.contributors.length);
+    assertEquals("Beto", odd.contributors[1].name);
+    assertTrue(odd.dependencies.exists("lib") && odd.loadAfter.join(",") == "x", "lists and single values");
+    var bare = M.fromJsonStr('{"title": "Bare", "contributors": [{"role": "Coder"}, "Caio", null]}');
+    assertEquals("Unknown,Caio", [for (c in bare.contributors) c.name].join(","));
+    assertEquals(0, M.fromJsonStr('{"title": "None"}').contributors.length);
+
+    var fileSystem = new MemoryFileSystem({modRoot: "mods"});
+    var meta = '{"title":"T","description":"","author":"P","api_version":"0.1.0","mod_version":"1.0.0"}';
+    var P = polymod.mods.ModProblems;
+    P.clear();
+    var told:Array<String> = [];
+    P.onProblem = problem -> told.push(problem.modId + ":" + problem.kind);
+    addModFile(fileSystem, "mods/fine/_polymod_meta.json", meta);
+    fileSystem.addFileBytes("mods/fine/_polymod_icon.png", pngHeader(8, 8));
+    addModFile(fileSystem, "mods/icon/_polymod_meta.json", meta);
+    addModFile(fileSystem, "mods/icon/_polymod_icon.png", "not a picture, sorry about that");
+    addModFile(fileSystem, "mods/json/_polymod_meta.json", '{"title": "Broken"');
+    addModFile(fileSystem, "mods/list/_polymod_meta.json", "[1, 2]");
+    addModFile(fileSystem, "mods/future/_polymod_meta.json", '{"title":"T","api_version":"9.0.0","mod_version":"1.0.0"}');
+    Polymod.onError = _ -> {};
+    var found = fileSystem.scanMods(">=0.1.0 <1.0.0");
+    found = fileSystem.scanMods(">=0.1.0 <1.0.0");
+    assertEquals("fine,icon", [for (mod in found) mod.id].join(","));
+    assertTrue(found[0].icon != null && found[1].icon == null, "only the good icon is used");
+    assertTrue(P.has("icon") && !P.has("icon", true), "a bad icon is not serious");
+    assertTrue(P.has("json", true) && P.has("list", true) && P.has("future", true) && !P.has("fine"), 'problems: ${P.all()}');
+    told.sort(Reflect.compare);
+    assertEquals("future:api_version,icon:icon,json:metadata,list:metadata", told.join(","));
+    addModFile(fileSystem, "mods/json/_polymod_meta.json", meta);
+    found = fileSystem.scanMods(">=0.1.0 <1.0.0");
+    assertTrue(found.length == 3 && !P.has("json"), "a problem goes away when it's fixed");
+    P.onProblem = null;
+    P.clear();
+  }
+
+  static function testDependencyOrder():Void
+  {
+    function mod(id:String, ?needs:Array<String>, ?likes:Array<String>):polymod.Polymod.ModMetadata
+    {
+      var result = polymod.Polymod.ModMetadata.generate(id);
+      for (other in needs ?? []) result.dependencies.set(other, "*");
+      for (other in likes ?? []) result.optionalDependencies.set(other, "*");
+      return result;
+    }
+    function names(list:Array<polymod.Polymod.ModMetadata>):String return [for (item in list) item.id].join(",");
+    var order = polymod.util.DependencyUtil.sortByDependencies.bind(_, true);
+    Polymod.onError = _ -> {};
+    assertEquals("c,b,a", names(order([mod("a", ["b"]), mod("b", ["c"]), mod("c")])));
+    assertEquals("d", names(order([mod("a", ["b"]), mod("b", ["gone"]), mod("d")])));
+    assertEquals("d,a,b", names(order([mod("a", ["b"]), mod("b", ["a"]), mod("d")])));
+    assertEquals(3, order([mod("a", null, ["b"]), mod("b", null, ["a"]), mod("c", ["a"])]).length);
+
+    var ring = [mod("a", ["b"]), mod("b", ["c"]), mod("c", ["a"]), mod("d", ["a"]), mod("x", ["y"]), mod("y", ["x"])];
+    var cycles = polymod.mods.ModDependencyGraph.cycles(ring);
+    assertEquals("a>b>c x>y", [for (cycle in cycles) cycle.join(">")].join(" "));
+    var P = polymod.mods.ModProblems;
+    P.clear();
+    var problems = P.check([mod("a", ["b"]), mod("m", ["n"])], [mod("a", ["b"]), mod("m", ["n"]), mod("n")]);
+    assertEquals(2, problems.length);
+    assertTrue(P.summary("a").indexOf("not installed") != -1 && P.summary("m").indexOf("turned off") != -1, "dependency messages");
+    P.check([mod("a")]);
+    assertTrue(!P.has("a") && !P.has("m"), "checking again replaces the old result");
+    P.clear();
   }
 
   static function testJsonExtends():Void

@@ -159,6 +159,25 @@ class TestModTools
     check(psych[1].type == NUMBER && psych[1].max == 1 && psych[1].defaultValue == 0.5, 'psych percent');
     check(psych[2].type == CHOICE && psych[2].defaultValue == 'b' && psych[3].type == KEY && psych[3].defaultValue == 'SPACE', 'psych choice and key');
 
+    final shelf = '/tmp/pmt/shelf';
+    write('$shelf/one/_polymod_meta.json', '{}');
+    write('$shelf/two/_polymod_meta.json', '{}');
+    write('$shelf/notes.txt', 'x');
+    final state = new polymod.mods.ModFolderState(shelf);
+    check(state.changes() == null && !state.changed() && !state.poll(), 'nothing changed in the mods folder');
+    write('$shelf/three/data/x.json', '{}');
+    write('$shelf/two/_polymod_meta.json', '{"title": "Two"}');
+    check(state.poll(), 'a new mod is noticed');
+    final difference = state.changes();
+    check(difference != null && difference.added.join(',') == 'three' && difference.updated.join(',') == 'two' && difference.removed.length == 0, 'new and replaced mods $difference');
+    write('$shelf/one/_polymod_icon.png', 'icon');
+    check(state.poll(1) || state.poll(1) || state.poll(1), 'a replaced mod is noticed in a few calls');
+    state.capture();
+    FileSystem.deleteFile('$shelf/three/data/x.json');
+    FileSystem.deleteDirectory('$shelf/three/data');
+    FileSystem.deleteDirectory('$shelf/three');
+    check(state.changes().removed.join(',') == 'three', 'a removed mod is noticed');
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }

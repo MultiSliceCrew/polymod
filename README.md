@@ -140,6 +140,22 @@ https://www.fortressofdoors.com/player-friendly-atomic-game-modding/
 - `ModDoctor.check(dir)` finds duplicate files (and how much space they take), atlas XMLs without their image, character images without atlas data, empty files and folders, names that only differ in case (which breaks on Android and Linux), very long paths and unusual characters. `summary(report)` prints it.
 - `ModProfiles` keeps named sets of enabled mods: `store(name, mods)`, `get`, `list`, `rename`, `remove`, `check(profile, available)` for missing mods, and `exportCode`/`importCode` to share a profile as text. Set `ModProfiles.file`, or `load` and `save`, to choose where they are kept.
 
+- `ModProblems` remembers what is wrong with each mod, with messages ready to show to the player next to the mod:
+
+```haxe
+ModProblems.onProblem = problem -> showNotice('${problem.modId}: ${problem.message}');
+Polymod.scan(params);
+ModProblems.check(enabledMods, installedMods);
+for (problem in ModProblems.of('my-mod')) list.add(problem.message, problem.serious);
+```
+
+- `ModFolderState` is for mod menus. Create one with the mods folder and call `changes()` every few seconds: it returns the names of the mods that were `added`, `removed` or `updated`, or `null` if nothing changed.
+- `ImageInfo.problem(bytes)` says why a picture can't be used, or returns `null` when it can.
+
+### File index
+
+Polymod lists the files of each mod once when it loads, and answers from that list. If your game writes files in the folder of a loaded mod, tell Polymod with `Polymod.forgetFiles(changes)` (a `ModWatcher` gives you the changes), or turn the index off with `PolymodConfig.fileIndex = false`. `PolymodAssetLibrary.active.indexOf(modDir)` returns the index of a mod, with `list('images', 'png')`, `exists` and `resolve`.
+
 ### Platform variants
 
 Set `PolymodConfig.variants` (for example `['mobile', 'android']`) before loading mods. A mod can then put files under `_variants/<name>/`, and they replace the normal file only on matching platforms. Later names in the list win, so `_variants/android/images/bg.png` beats `_variants/mobile/images/bg.png`, which beats `images/bg.png`. Variant folders that are not in the list are ignored.

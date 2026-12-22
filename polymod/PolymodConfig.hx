@@ -199,6 +199,12 @@ class PolymodConfig
 
   public static var jsonExtends:Bool = true;
 
+  public static var fileIndex:Bool = true;
+
+  public static var checkIcons:Bool = true;
+
+  public static var maxIconSize:Int = 4096;
+
   #if lime
   /**
    * Decodes images Lime can not read, like BMP or TGA. Called with the file bytes and path when Lime returns nothing.

@@ -52,7 +52,7 @@ class MemoryFileSystem extends BaseFileSystem
     // remove the actual path to the file from the directories array
     parentDirs.remove(path);
     directories = directories.concat(parentDirs);
-    directories = Util.filterUnique(directories);
+    directories = Util.uniqueTexts(directories);
   }
 
   /**

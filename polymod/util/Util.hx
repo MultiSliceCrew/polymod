@@ -684,6 +684,19 @@ class Util
     #end
   }
 
+  public static function uniqueTexts(input:Array<String>):Array<String>
+  {
+    var known:Map<String, Bool> = [];
+    var output:Array<String> = [];
+    for (item in input)
+    {
+      if (known.exists(item)) continue;
+      known.set(item, true);
+      output.push(item);
+    }
+    return output;
+  }
+
   @:generic
   public static function filterUnique<T>(input:Array<T>)
   {

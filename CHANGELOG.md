@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- `polymod.fs.ModFileIndex` lists the files of each mod once when it loads, so asking whether a file exists no longer reaches the disk. Loading mods in a game with thousands of files is many times faster. It has `exists`, `resolve` (the real name when only the letter case is different), `isFolder`, `list(folder, extension)` and `update`, can be read from any thread, and `PolymodAssetLibrary.indexOf(modDir)` returns the one of a loaded mod. `PolymodConfig.fileIndex` turns it off.
+- `polymod.mods.ModProblems` remembers what is wrong with each mod (metadata, icon, dependencies, mods that need each other, incompatible mods, API version, repeated IDs), with messages ready to show to the player. `onProblem` is called once for each new problem, a problem goes away when the mod is fixed, and `check(enabled, installed)` looks for problems between mods.
+- `polymod.util.ImageInfo` reads the format and size of a picture (PNG, JPG, GIF, BMP, QOI, DDS and more) without decoding it, and says what is wrong with a broken one.
+- `polymod.mods.ModFolderState` tells which mods were added, removed or replaced since the last time, cheap enough to use while a mod menu is open.
+- `ModDependencyGraph.cycles(mods)` lists every group of mods that need each other.
+- `JsonTolerant.problem(text)` says in which line and column a JSON file is wrong.
+- The mod metadata accepts `contributors` as a list of names or one text (`"Ana, Beto"`), `dependencies` as a list of IDs, `loadAfter`, `loadBefore`, `incompatible` and `permissions` as one text, and numbers or lists where a text is expected.
 - `polymod.mods.ModRules` runs mods made without code. A rule is JSON that says when something happens and what to do (`{"on": "beat", "every": 4, "do": "shake 0.01"}`), with `at`, `from`, `to`, `if` (a script expression), `where`, `needs`, `once`, `limit` and `chance`. The game adds the actions with `action(name, run)`, gives values with `setGlobals` and calls `fire(event, value, values)`. `set`, `add`, `toggle`, `wait`, `emit`, `pick` and `stop` are built in, text can hold `{expressions}`, and a value that starts with `=` is calculated. A rule that fails is turned off with one warning, and an action with a typo gets a "did you mean".
 - `polymod.mods.ModRegistry` lets mods define their own kinds of data and extend the ones of other mods. `define(name, {folder, schema, defaults})` or a `_polymod_registries.json` in the mod says where the files are and what each field has to be, entries can start from another with `"extends"`, and `get`, `all`, `find`, `ids`, `ownerOf` and `onReload` read them. Wrong fields are reported with the file and what was expected.
 - `polymod.mods.ModConditions` checks conditions such as `mod:other >= 1.2`, `!mod:x`, `setting:hard`, `platform:mobile`, joined with `&`, `|` and parentheses, or as `{"all": [], "any": [], "not": ""}`. Games add their own kinds with `register`.
@@ -46,6 +53,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
 - `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
+- A mod icon that is empty, damaged or not a picture is left out with a warning (`MOD_INVALID_ICON`), instead of crashing games that draw it. `PolymodConfig.checkIcons` and `maxIconSize` control it.
+- Reading `ModMetadata.author` crashed when the metadata had no `contributors`.
+- Metadata that is a list, a number or a text is reported as wrong instead of loading a mod without any data.
+- When a mod was skipped for a missing dependency, the mods that needed it were reported as a circular dependency and every mod after them was skipped too.
+- With `skipDependencyErrors`, mods that need each other are loaded in the order of the list instead of being left out, and optional dependencies in both directions no longer count as circular.
+- Listing the assets compared each one with all the others, which took seconds with thousands of files.
+- `CachedFileSystem` can be used by several threads.
 - An invalid script class is removed by itself, instead of taking its parent class away from the other scripts.
 - An arrow function with a block body that used `return` (`(x) -> { return x * 2; }`) returned `null`.
 - On C++, a script error thrown inside a function, loop or `try` was caught as a `return`, `break` or `continue` and could be lost.

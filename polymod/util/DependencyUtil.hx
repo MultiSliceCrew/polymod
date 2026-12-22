@@ -46,6 +46,17 @@ class DependencyUtil
    */
   static function filterDependencies(modList:Array<ModMetadata>):Array<ModMetadata>
   {
+    var remaining:Array<ModMetadata> = modList;
+    while (true)
+    {
+      var next:Array<ModMetadata> = filterDependenciesOnce(remaining);
+      if (next.length == remaining.length) return next;
+      remaining = next;
+    }
+  }
+
+  static function filterDependenciesOnce(modList:Array<ModMetadata>):Array<ModMetadata>
+  {
     var result:Array<ModMetadata> = [];
 
     for (currentMod in modList) {
@@ -139,8 +150,6 @@ class DependencyUtil
    */
   static function buildTopologyForDependencies(modList:Array<ModMetadata>, skipErrors = false):Array<ModMetadata>
   {
-    trace('Building topology for mods: ${modList}');
-
     // Build a map of dependencies.
     var dependencies:Map<String, Array<String>> = [];
 
@@ -181,10 +190,11 @@ class DependencyUtil
         {
           if (dependencies.exists(depKey))
           {
-            // Ensure the dependency is loaded before this mod.
+            var other:Null<Array<String>> = dependencies.get(depKey);
+            if (depKey == mod.id || (other != null && other.contains(mod.id))) continue;
             var depList = dependencies.get(mod.id);
             if (depList != null) {
-              depList.push(depKey);
+              if (!depList.contains(depKey)) depList.push(depKey);
             } else {
               dependencies.set(mod.id, [depKey]);
             }
@@ -220,13 +230,14 @@ class DependencyUtil
     // If the root level mod list is empty, then there is a circular dependency.
     if (rootLevelMods.length == 0)
     {
+      var remainingMods:Array<ModMetadata> = modList;
       var modList = modList.map(function(mod) {
         return mod.id;
       }).join(', ');
       if (skipErrors)
       {
-        Polymod.warning(MOD_DEPENDENCY_CYCLICAL, 'Circular dependency detected between mods: ${modList}', INIT);
-        return [];
+        Polymod.warning(MOD_DEPENDENCY_CYCLICAL, 'Circular dependency detected between mods, loading them in the order of the list: ${modList}', INIT);
+        return remainingMods;
       }
       else
       {

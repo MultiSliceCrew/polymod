@@ -338,7 +338,7 @@ class SysZipFileSystem extends SysFileSystem
       }
     }
 
-    result = result.filterUnique();
+    result = Util.uniqueTexts(result);
 
     return result;
   }

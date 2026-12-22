@@ -145,6 +145,30 @@ class ModDependencyGraph
     }
   }
 
+  public static function cycles(mods:Array<ModMetadata>):Array<Array<String>>
+  {
+    final needs:Map<String, Array<String>> = [for (mod in mods) if (mod != null) mod.id => allRequired(mod.id, mods)];
+    final done:Map<String, Bool> = [];
+    final result:Array<Array<String>> = [];
+    for (mod in mods)
+    {
+      if (mod == null || done.exists(mod.id)) continue;
+      final group:Array<ModMetadata> = [
+        for (other in mods)
+          if (other != null && other.id != mod.id && needs.get(mod.id).contains(other.id) && needs.get(other.id).contains(mod.id)) other
+      ];
+      if (group.length == 0) continue;
+      group.unshift(mod);
+      for (other in group) done.set(other.id, true);
+      final ids:Array<String> = [for (other in group) other.id];
+      final chain:Null<Array<String>> = findCycle(group);
+      if (chain != null && chain.length - 1 == ids.length) result.push(chain.slice(0, chain.length - 1));
+      else
+        result.push(ids);
+    }
+    return result;
+  }
+
   static function findCycle(mods:Array<ModMetadata>):Null<Array<String>>
   {
     final byId:Map<String, ModMetadata> = index(mods);

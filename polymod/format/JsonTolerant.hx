@@ -44,6 +44,33 @@ class JsonTolerant
     }
   }
 
+  public static function problem(text:Null<String>):Null<String>
+  {
+    if (text == null || StringTools.trim(text).length == 0) return 'the file is empty';
+    final fixed:String = clean(text);
+    var message:String;
+    try
+    {
+      haxe.Json.parse(fixed);
+      return null;
+    }
+    catch (e:Dynamic)
+    {
+      message = Std.string(e);
+    }
+
+    final position:EReg = ~/position (\d+)/;
+    if (!position.match(message)) return message;
+    final at:Int = Std.parseInt(position.matched(1)) ?? 0;
+    final before:String = fixed.substr(0, at);
+    final sameLines:Bool = fixed.split('\n').length == text.split('\n').length;
+    final line:Int = before.split('\n').length;
+    final column:Int = at - before.lastIndexOf('\n');
+    final place:String = sameLines ? 'line $line, column $column' : 'near line $line';
+    if (at >= fixed.length) return '$place: the file ends too early, a } or ] is missing';
+    return '$place: unexpected "${fixed.charAt(at)}"';
+  }
+
   public static function clean(text:String):String
   {
     if (text == null) return '';
