@@ -1833,14 +1833,14 @@ class PolymodAssetLibrary
   }
 
   @:allow(polymod.backends.LimeCoreLibrary)
-  function initRedirectPath(libraryId:String, redirectPath:String, pathPrefix:String = ''):Void
+  function initRedirectPath(libraryId:String, redirectPath:String, pathPrefix:String = ''):Array<String>
   {
     if (!typeLibraries.exists(libraryId))
     {
       typeLibraries.set(libraryId, []);
     }
 
-    if (redirectPath == null || redirectPath == '') return;
+    if (redirectPath == null || redirectPath == '') return [];
 
     redirectPath = Util.pathJoin(redirectPath, pathPrefix);
 
@@ -1855,13 +1855,13 @@ class PolymodAssetLibrary
       else
       {
         Polymod.error(ASSET_REDIRECT_MISSING_DIRECTORY, 'Failed to load core asset redirect $redirectPath : Directory does not exist!', INIT);
-        return;
+        return [];
       }
     }
     catch (msg:Dynamic)
     {
       Polymod.error(ASSET_REDIRECT_FAILED, 'Failed to load core asset redirect $redirectPath : $msg', INIT);
-      return;
+      return [];
     }
 
     for (f in all)
@@ -1896,6 +1896,8 @@ class PolymodAssetLibrary
     Polymod.info(ASSET_REDIRECT_DONE, 'Done loading core asset redirect $redirectPath ($keyCount keys)', INIT);
 
     buildAllFilesCache();
+
+    return all;
   }
 
   /**

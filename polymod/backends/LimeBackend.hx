@@ -1,19 +1,23 @@
 package polymod.backends;
 
-#if lime
-import lime.system.ThreadPool;
-#end
-import polymod.backends.PolymodAssetLibrary;
-import polymod.PolymodAssets.PolymodAssetType;
-import polymod.fs.PolymodFileSystem;
-import polymod.fs.PolymodFileSystem.IFileSystem;
-import polymod.Polymod;
 import polymod.Polymod.FrameworkParams;
-import polymod.util.Util;
+import polymod.Polymod;
+import polymod.PolymodAssets.PolymodAssetType;
+import polymod.backends.PolymodAssetLibrary;
+import polymod.fs.PolymodFileSystem.IFileSystem;
+import polymod.fs.PolymodFileSystem;
 import polymod.util.ThreadSafety.SafeMap;
+import polymod.util.Util;
+import thx.Set;
 
 using StringTools;
 
+#if lime
+import lime.system.ThreadPool;
+#end
+#if openfl
+import openfl.text.Font as OpenFLFont;
+#end
 #if unifill
 import unifill.Unifill;
 #end
@@ -24,9 +28,6 @@ import lime.net.HTTPRequest;
 import lime.text.Font;
 import lime.utils.Assets;
 import lime.utils.Bytes;
-#if openfl
-import openfl.text.Font as OpenFLFont;
-#end
 #if (lime >= '4.0.0')
 import lime.media.AudioBuffer;
 import lime.utils.AssetLibrary as LimeAssetLibrary;
@@ -44,17 +45,17 @@ class LimeBackend extends StubBackend
   public function new()
   {
     super();
-    Polymod.error(BACKEND_INIT_FAILED, "LimeBackend requires the lime library, did you forget to install it?", INIT);
+    Polymod.error(BACKEND_INIT_FAILED, 'LimeBackend requires the lime library, did you forget to install it?', INIT);
   }
 
   public function preloadImagesToCache():Void
   {
-    Polymod.error(BACKEND_INIT_FAILED, "LimeBackend requires the lime library, did you forget to install it?", INIT);
+    Polymod.error(BACKEND_INIT_FAILED, 'LimeBackend requires the lime library, did you forget to install it?', INIT);
   }
 
   public function preloadSoundsToCache():Void
   {
-    Polymod.error(BACKEND_INIT_FAILED, "LimeBackend requires the lime library, did you forget to install it?", INIT);
+    Polymod.error(BACKEND_INIT_FAILED, 'LimeBackend requires the lime library, did you forget to install it?', INIT);
   }
 }
 #else
@@ -1344,6 +1345,14 @@ class LimeCoreLibrary extends LimeAssetLibrary
    */
   public final redirectPath:String;
 
+  /**
+   * Cache the list of files in the core asset redirect.
+   * Updated when `Polymod.init()` destroys and recreates the LimeCoreLibrary.
+   */
+  var redirectFiles:Array<String> = [];
+
+  var redirectFilePaths:Set<String> = Set.createString();
+
   var backend:LimeBackend;
   var polymodLibrary(get, null):PolymodAssetLibrary;
 
@@ -1374,7 +1383,12 @@ class LimeCoreLibrary extends LimeAssetLibrary
     this.pathPrefix = pathPrefix;
     this.libraryId = libraryId;
 
-    polymodLibrary.initRedirectPath(libraryId, redirectPath, pathPrefix);
+    this.redirectFiles = polymodLibrary.initRedirectPath(libraryId, redirectPath, pathPrefix);
+    var redirectRoot:String = Util.pathJoin(redirectPath, pathPrefix);
+    for (file in redirectFiles)
+    {
+      redirectFilePaths.add(Util.pathJoin(redirectRoot, file));
+    }
   }
 
   function fallbackExists(id:String, ?type:String) {
@@ -1411,10 +1425,8 @@ class LimeCoreLibrary extends LimeAssetLibrary
 
     // TODO: No `type` check here?
     var redirectId:String = buildRedirectId(id);
-    if (polymodLibrary.fileSystem.exists(redirectId))
-    {
-      return true;
-    }
+    if (redirectFilePaths.exists(redirectId)) return true;
+    if (polymodLibrary.fileSystem.exists(redirectId)) return true;
 
     return fallbackExists(id, type);
   }
@@ -1609,17 +1621,10 @@ class LimeCoreLibrary extends LimeAssetLibrary
       addItem(id);
     }
 
-    // If using a redirect path, this ends up including files that exist in the redirect path
-    // that are excluded in the fallback library.
-    var fileList:Array<String> = polymodLibrary.fileSystem.readDirectoryRecursive(Util.pathJoin(redirectPath, pathPrefix));
-    for (id in fileList)
+    // Track newly added files that exist in the redirect path that aren't in the manifest.
+    for (id in this.redirectFiles)
     {
       var basePath = polymodLibrary.stripAssetsPrefix(id);
-      // if (libraryId != 'default') {
-      // 	Util.pathJoin(libraryId, polymodLibrary.stripAssetsPrefix(id));
-      // } else {
-      // }
-
       var prefixedId:String = polymodLibrary.prependAssetsPrefix(basePath);
 
       // Exclude files in the `ignoredFiles` list.

@@ -1069,8 +1069,8 @@ class Parser
           ensure(TPOpen);
           var vname = getIdent();
           checkName(vname, "catch");
-          var t = null;
-          if (maybe(TDoubleDot)) t = parseType() ?? null;
+          
+          var t:Null<CType> = maybe(TDoubleDot) ? parseType() : null;
           ensure(TPClose);
 
           var ec = parseExpr();
