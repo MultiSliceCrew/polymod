@@ -144,10 +144,6 @@ class Interp
   var depth:Int;
   var inTry:Bool;
 
-  /**
-   * How many `try` blocks of scripts are running now, in any script.
-   * An error is passed on to them instead of being reported where it happens.
-   */
   public static var tryDepth:Int = 0;
   var declared:Array<{n:String, old:LocalVar}>;
   var returnValue:Dynamic;
@@ -313,9 +309,6 @@ class Interp
     return null;
   }
 
-  /**
-   * The full name of the class behind a `typedef Short = some.long.Name` of a script.
-   */
   function typedefPath(name:String):Null<String>
   {
     var decl:Null<ClassDecl> = getClassDecl();
@@ -333,9 +326,6 @@ class Interp
     }
   }
 
-  /**
-   * The scripted class that a type hint names, when objects are made for it with `{field: value}`.
-   */
   function structClass(type:CType):Null<PolymodStaticClassReference>
   {
     var name:String = switch (type)
@@ -965,7 +955,6 @@ class Interp
     }
     else
     {
-      // A static variable can hold a function too.
       if (getScriptClassStaticFieldDecl(clsName, fnName) != null)
       {
         var callback:Dynamic = getScriptClassStaticField(clsName, fnName);
@@ -1448,7 +1437,7 @@ class Interp
       args.push(restArgs);
     }
 
-    validateArgumentCount(fn.args, args, name);
+    if (fn.isoverride != true) validateArgumentCount(fn.args, args, name);
 
     var i = 0;
     for (a in fn.args)
@@ -3815,7 +3804,6 @@ class Interp
         var c:Int = ident.fastCodeAt(0);
         if (c >= 'A'.code && c <= 'Z'.code)
         {
-          // A constant, such as a `static final` of the class or one that was imported.
           var constant:Null<{value:Dynamic}> = switchConstant(ident);
           if (constant != null) return constant.value == val;
 
@@ -4000,7 +3988,6 @@ class Interp
         return evalSwitchCase(val, e1) || evalSwitchCase(val, e2);
 
       case EBinop('=', e1, e2):
-        // `case name = pattern` gives a name to what matched.
         if (!evalSwitchCase(val, e2)) return false;
         return evalSwitchCase(val, e1);
 
@@ -4170,7 +4157,6 @@ class Interp
           }
 
         default:
-          // Anything else can be a pattern of its own, such as `Some(x)`, `1 | 2` or a constant.
           var before:Int = declared.length;
           if (!evalSwitchCase(indexVal, e)) return {match: false};
 
@@ -4349,9 +4335,6 @@ class Interp
     return v;
   }
 
-  /**
-   * An iterator that calls the `hasNext` and `next` of a class made in a script.
-   */
   function scriptIterator(script:PolymodScriptClass):Iterator<Dynamic>
   {
     if (!script.hasScriptFunction('hasNext') || !script.hasScriptFunction('next')) error(EInvalidIterator(Std.string(script)));
@@ -7043,7 +7026,6 @@ class Interp
           }
           else if (v.expr != null)
           {
-            // The value is written in that class, so its names are those of that class, whoever asks for it first.
             var previousClassDecl = _classDeclOverride;
             this._classDeclOverride = _scriptClassDescriptors.get(clsName) ?? previousClassDecl;
             var result:Dynamic = null;
@@ -7062,7 +7044,6 @@ class Interp
           }
           else
           {
-            // A variable without a value is null until it gets one.
             return null;
           }
 

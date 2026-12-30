@@ -66,6 +66,7 @@ class ModuleTree
             expr: rebuildExpr(f.expr),
             ret: f.ret,
             isdynamic: f.isdynamic,
+            isoverride: f.isoverride,
             isfinal: f.isfinal
           });
       case KVar(v):

@@ -96,7 +96,6 @@ class PolymodStaticClassReference
       }
       else if (Std.isOfType(scriptedObj, haxe.Exception) && !Std.isOfType(scriptedObj, HScriptedClass))
       {
-        // The native exception doesn't know the class of the script, and a `catch` asks for it.
         return asc;
       }
       else

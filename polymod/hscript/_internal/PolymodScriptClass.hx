@@ -1498,7 +1498,6 @@ class PolymodScriptClass
         _super = _super.superClass;
       }
 
-      // A variable or a property can hold a function too, such as a callback.
       if (hasScriptVar(fnName))
       {
         var self:PolymodAbstractScriptClass = this;
@@ -1533,9 +1532,6 @@ class PolymodScriptClass
     }
   }
 
-  /**
-   * Checks if this class, or a scripted class that it extends, has a variable or property with the given name.
-   */
   public function hasScriptVar(name:String):Bool
   {
     var at:Dynamic = this;
@@ -1548,9 +1544,6 @@ class PolymodScriptClass
     return false;
   }
 
-  /**
-   * An accessor that stopped with an error isn't running anymore, so its property works again.
-   */
   function forgetAccessor(fnName:String):Void
   {
     if (!StringTools.startsWith(fnName, 'get_') && !StringTools.startsWith(fnName, 'set_')) return;

@@ -244,10 +244,6 @@ class ScriptPreheater
     }
   }
 
-  /**
-   * Adds the names that a pattern of a `switch` gives to what it matches.
-   * The other names in it depend on the value, like the constructors of an enum, so they are not checked.
-   */
   static function preheatPattern(pattern:Expr, scope:Map<String, Bool>):Void
   {
     switch (Tools.expr(pattern))

@@ -77,6 +77,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - The value of a static variable was read with the names of the class that asked for it first, so `static var ALL = [EASY, HARD]` failed from another class.
 - Reading a static variable without a value is `null` instead of an error.
 - A syntax error in the middle of a `case` made the next scripts be read wrong.
+- A script could not leave out optional arguments when it called a function that a script class replaces, such as `song.listDifficulties('default')`: "Function got too few arguments".
 - `catch (e:MyException)` with a class of the script that extends `haxe.Exception`.
 - `Std.string` of an enum value made in a script gives `B(4)` instead of `PolymodEnumValue(Kind.B(4))`, like in Haxe.
 - The check of scripts before they run (`scriptsPreheat`) reported the names of `switch` patterns as errors.

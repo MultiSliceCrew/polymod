@@ -239,7 +239,6 @@ class Parser
 
   function initParser(origin, pos)
   {
-    // A syntax error can leave the last script in the middle of something.
     inSwitchCase = false;
     bracketDepth = 0;
     caseDepth = 0;
@@ -868,10 +867,6 @@ class Parser
 
   var inSwitchCase:Bool = false;
 
-  /**
-   * How many brackets are open, and how many were at the `case` that is being read.
-   * A `|` inside of brackets belongs to the pattern there, not to the list of the `case`.
-   */
   var bracketDepth:Int = 0;
   var caseDepth:Int = 0;
   function parseStructure(id)
@@ -1453,9 +1448,6 @@ class Parser
     }
   }
 
-  /**
-   * A function without a body, which the classes that extend this one have to write.
-   */
   function parseAbstractFunction(owner:String, name:String)
   {
     skipTypeParams();
@@ -1794,10 +1786,6 @@ class Parser
     return {};
   }
 
-  /**
-   * Functions and variables written outside of a class, which every class of the module can use by their name.
-   * They become static fields of a class that is added to the module, and are imported from it.
-   */
   var moduleFields:Array<FieldDecl> = [];
 
   function addModuleFields(decls:Array<ModuleDecl>):Void
@@ -1850,10 +1838,6 @@ class Parser
     };
   }
 
-  /**
-   * An `enum abstract` is a class with one static field for each value.
-   * Scripts don't check types, so its values are the plain numbers and texts behind them.
-   */
   function parseEnumAbstract(meta:Metadata):ModuleDecl
   {
     var name = getIdent();
@@ -1955,7 +1939,6 @@ class Parser
     var isModifierOnly = ["class", "interface", "abstract", "typedef", "enum", "package", "import", "using"].contains(ident);
     if (ident == "function" || ident == "var" || (isFinal && !isModifierOnly))
     {
-      // A function or a variable of the module.
       push(TId(ident));
       if (isFinal && ident != "function") push(TId("final"));
       var field = parseField();
@@ -2364,6 +2347,7 @@ class Parser
                   ret: inf.ret,
                   isdynamic: access.contains(ADynamic),
                   isfinal: access.contains(AFinal),
+                  isoverride: access.contains(AOverride),
                 }),
             };
           case "var", "final":

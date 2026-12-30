@@ -3,34 +3,17 @@ package polymod.hscript._internal;
 import polymod.hscript._internal.Expr;
 import polymod.util.Util;
 
-/**
- * The part of `Reflect` and `Type` that has to know about classes, objects and enums made in scripts.
- * The native functions only see the objects of the interpreter behind them.
- */
 @:access(polymod.hscript._internal.PolymodScriptClass)
 @:access(polymod.hscript._internal.PolymodEnum)
 class ScriptReflection
 {
-  /**
-   * The classes whose functions are answered here when they are used with something made in a script.
-   * A game that gives scripts its own version of `Reflect` or `Type` adds it to this list.
-   */
   public static var classes:Array<Dynamic> = [Reflect, Type];
 
-  /**
-   * Whether a value is a class, an object, an enum or an enum value made in a script.
-   */
   public static function isScripted(value:Dynamic):Bool
   {
     return value is PolymodScriptClass || value is PolymodStaticClassReference || value is PolymodEnum || value is PolymodEnum.PolymodEnumValue;
   }
 
-  /**
-   * Answer a function of `Reflect` or `Type`.
-   * @param name The name of the function.
-   * @param args What it is called with.
-   * @return The result, or `null` when the native function has to be used.
-   */
   public static function call(name:String, args:Array<Dynamic>):Null<ReflectionResult>
   {
     var target:Dynamic = args[0];
@@ -170,9 +153,6 @@ class ScriptReflection
     }
   }
 
-  /**
-   * The position of an enum value among the values of its enum.
-   */
   public static function indexOf(value:PolymodEnum.PolymodEnumValue):Int
   {
     var fields = value.parentEnum._e.fields;
@@ -181,9 +161,6 @@ class ScriptReflection
     return -1;
   }
 
-  /**
-   * Whether two enum values are the same, with the same parameters.
-   */
   public static function equals(a:PolymodEnum.PolymodEnumValue, b:PolymodEnum.PolymodEnumValue):Bool
   {
     if (!PolymodEnum.enumEq(a, b)) return false;

@@ -37,7 +37,7 @@ class ModuleParseCache
   /**
    * Changes whenever the parsed format changes, so old files in `diskFolder` are not used.
    */
-  public static inline final DISK_FORMAT:String = 'polymod-ast-2';
+  public static inline final DISK_FORMAT:String = 'polymod-ast-3';
 
   static var diskHits:Int = 0;
 

@@ -927,3 +927,8 @@ switch (haxe.ds.Option.Some([1, 2])) { case Some([_, b]): b; case _: 0; }
 static var a:Null<Int>; static function test() { var before = a; a = 3; return before + ',' + a; }
 ### c instance-without-value => null,3
 var a:Null<Int>; public function new() {} static function test() { var o = new CLS(); var before = o.a; o.a = 3; return before + ',' + o.a; }
+### c override-optional-args => a,null,a,b
+class OptA { public function new() {} public function f(x:String, ?y:String) return x; }
+class OptB extends OptA { public override function f(x:String, y:String) return x + ',' + y; }
+---
+static function test() { var o:OptA = new OptB(); return o.f('a') + ',' + o.f('a', 'b'); }

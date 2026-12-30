@@ -6,19 +6,10 @@ import polymod.hscript._internal.PolymodScriptClass;
 
 using StringTools;
 
-/**
- * Runs the cases of `fixtures/hscript/language.txt`, which cover what scripts can use of Haxe.
- */
 class TestLanguage
 {
-  /**
-   * Functions that only the scripts use, so that the compiler keeps them.
-   */
   static final used:Array<Dynamic> = [Date.now().getFullYear(), Lambda.count([])];
 
-  /**
-   * @return What went wrong, one line for each case that failed.
-   */
   public static function run(text:String):Array<String>
   {
     var failures:Array<String> = [];

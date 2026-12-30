@@ -38,8 +38,9 @@ class PolymodBaseClassMacro
 
   /**
    * A list of package name prefixes for which this macro should not be executed.
+   * Scripts have no use for a class that extends the ones that talk to the graphics card, and those run thousands of times per frame.
    */
-  public static final PACKAGE_FILTERS:Array<String> = ['polymod.', 'hl.'];
+  public static final PACKAGE_FILTERS:Array<String> = ['polymod.', 'hl.', 'openfl.display3D.', 'lime.graphics.'];
 
   static function useBridge():Bool
   {

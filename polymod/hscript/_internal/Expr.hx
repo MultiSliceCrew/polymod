@@ -421,6 +421,8 @@ typedef FunctionDecl =
   var ret:Null<CType>;
   var isdynamic:Null<Bool>;
   var isfinal:Null<Bool>;
+
+  @:optional var isoverride:Null<Bool>;
 }
 
 typedef VarDecl =

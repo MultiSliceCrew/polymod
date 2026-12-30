@@ -104,7 +104,6 @@ class Util
     if (format != null)
     {
       var mergeText = getModText(mergeFile, modId);
-      // The mod has nothing to merge in this file.
       if (mergeText == null || StringTools.trim(mergeText).length == 0) return baseText;
 
       try
