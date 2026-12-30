@@ -61,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
 - `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
+- `ScriptLinter` stopped at scripts with `@:privateAccess` or another metadata without values.
 - From FunkinCrew/polymod: script classes and interfaces that extend each other in a circle are reported and left out instead of hanging the game, a file that can not be merged or appended is skipped with a message, an error in one script no longer leaves the loading of the others waiting, static variables that were never read are not started by a reload, and `init` and `scriptInit` of classes that never were scripted call the function of the class.
 - Scripts that were read from the disk cache ran about 9% slower than the same scripts just parsed, because their objects were made one field at a time. They are now made like the ones of the parser.
 - `ModExporter` lost `_polymod_conditions.json` and `_polymod_registries.json`, so a shared mod worked differently from the original.

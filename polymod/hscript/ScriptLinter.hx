@@ -367,12 +367,15 @@ class ScriptLinter
   function hoist(items:Array<Expr>):Void
   {
     for (item in items)
+    {
+      if (item == null) continue;
       switch (Tools.expr(item))
       {
         case EFunction(_, _, name, _) if (name != null):
           declare(name, lineOf(item), true, 'function');
         default:
       }
+    }
   }
 
   function sameExpr(a:Expr, b:Expr):Bool
@@ -410,6 +413,7 @@ class ScriptLinter
     var ended:Bool = false;
     for (item in items)
     {
+      if (item == null) continue;
       if (ended)
       {
         warn(lineOf(item), 'this code never runs');
@@ -610,7 +614,7 @@ class ScriptLinter
         }
         walk(fallback);
       case EMeta(_, args, target):
-        for (arg in args)
+        if (args != null) for (arg in args)
           walk(arg);
         walk(target);
     }

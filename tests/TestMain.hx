@@ -228,6 +228,7 @@ class TestMain
 
   static function testLinter():Void
   {
+    assertEquals(0, polymod.hscript.ScriptLinter.lintScript('var score = 1; @:privateAccess score += 1; trace(score);').length);
     var issues = polymod.hscript.ScriptLinter.lintScript('
       var score = 0;
       var unused = 5;
