@@ -44,6 +44,7 @@ class TestMain
     run("script linter", testLinter);
     #if sys
     run("parse cache on disk", testDiskParseCache);
+    run("letter case on disk", testLetterCase);
     #end
 
     println('$passed/${passed + failed.length} tests passed');
@@ -184,6 +185,26 @@ class TestMain
   }
 
   #if sys
+  static function testLetterCase():Void
+  {
+    var root = haxe.io.Path.join([Sys.getCwd(), 'bin', 'case-test']);
+    for (path => text in ["upper/_polymod_meta.json" => META, "upper/Data/Song.json" => "found"])
+    {
+      sys.FileSystem.createDirectory(haxe.io.Path.directory('$root/$path'));
+      sys.io.File.saveContent('$root/$path', text);
+    }
+    Polymod.init({
+      modRoot: root,
+      dirs: ["upper"],
+      framework: CUSTOM,
+      customBackend: tests.TestLayeredBackend,
+      customFilesystem: new polymod.fs.LayeredFileSystem(new polymod.fs.SysFileSystem({modRoot: root})),
+      useScriptedClasses: false,
+      errorCallback: function(error) {}
+    });
+    assertTrue(polymod.backends.PolymodAssetLibrary.active.check("assets/data/song.json"), "files are found whatever their letter case is");
+  }
+
   static function testDiskParseCache():Void
   {
     var cache = polymod.hscript._internal.ModuleParseCache;

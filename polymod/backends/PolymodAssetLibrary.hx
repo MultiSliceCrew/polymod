@@ -1578,7 +1578,14 @@ class PolymodAssetLibrary
   function ignoresCase():Bool
   {
     #if sys
-    final inner:IFileSystem = Std.isOfType(fileSystem, polymod.fs.CachedFileSystem) ? (cast fileSystem : polymod.fs.CachedFileSystem).inner : fileSystem;
+    var inner:IFileSystem = fileSystem;
+    while (true)
+    {
+      if (Std.isOfType(inner, polymod.fs.CachedFileSystem)) inner = (cast inner : polymod.fs.CachedFileSystem).inner;
+      else if (Std.isOfType(inner, polymod.fs.LayeredFileSystem)) inner = (cast inner : polymod.fs.LayeredFileSystem).inner;
+      else
+        break;
+    }
     return Std.isOfType(inner, polymod.fs.SysFileSystem);
     #else
     return false;
