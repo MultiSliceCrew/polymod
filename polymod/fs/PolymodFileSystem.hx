@@ -163,6 +163,11 @@ interface IFileSystem
   public function getFileBytes(path:String):Null<Bytes>;
 
   /**
+   * Where a file is on the disk, or `null` when it is not there by itself.
+   */
+  public function diskPath(path:String):Null<String>;
+
+  /**
    * Get the byte data for a file from a specific mod.
    *
    * @param path The path to retrieve byte data from, relative to the asset root.

@@ -49,6 +49,11 @@ class StubFileSystem implements IFileSystem
     return null;
   }
 
+  public function diskPath(path:String):Null<String>
+  {
+    return null;
+  }
+
   public function onLoadMod(id:String):Void {}
 
   public function onUnloadMod(id:String):Void {}

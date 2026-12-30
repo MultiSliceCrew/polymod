@@ -1413,6 +1413,15 @@ class PolymodAssetLibrary
   }
 
   /**
+   * Like `file`, but gives back the file that the system can open when the mod keeps it somewhere else.
+   */
+  public function diskFile(id:String):String
+  {
+    var path:String = file(id);
+    return fileSystem.diskPath(path) ?? path;
+  }
+
+  /**
    * Get the absolute file path of the given asset id.
    * Queries both base assets and all loaded mods.
    *

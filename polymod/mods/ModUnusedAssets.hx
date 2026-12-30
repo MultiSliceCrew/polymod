@@ -27,7 +27,7 @@ class ModUnusedAssets
 
   public static var textExtensions:Array<String> = ['json', 'xml', 'txt', 'lua', 'hx', 'hxc', 'hxs', 'hscript', 'ms', 'mss', 'py', 'frag', 'vert', 'fnt', 'ini', 'yaml', 'yml', 'csv', 'jsonc'];
 
-  public static var alwaysUsed:Array<String> = ['_polymod_meta.json', '_polymod_icon.png', 'pack.json', 'pack.png', 'readme.txt', 'credits.txt', 'license.txt', 'changelog.txt', 'data/', 'songs/', 'music/', 'weeks/', 'characters/', 'stages/', 'scripts/', 'shaders/', 'custom_events/', 'custom_notetypes/', 'fonts/', 'lang/', 'locales/'];
+  public static var alwaysUsed:Array<String> = ['mod.json', 'icon.png', 'art/', 'docs/', 'source/', 'tests/', '_polymod_meta.json', '_polymod_icon.png', 'pack.json', 'pack.png', 'readme.txt', 'credits.txt', 'license.txt', 'changelog.txt', 'data/', 'songs/', 'music/', 'weeks/', 'characters/', 'stages/', 'scripts/', 'shaders/', 'custom_events/', 'custom_notetypes/', 'fonts/', 'lang/', 'locales/'];
 
   public static var maxTextBytes:Float = 4 * 1024 * 1024;
 

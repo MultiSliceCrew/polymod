@@ -81,6 +81,7 @@ class JsonTolerant
     final length = input.length;
     var i = 0;
     var pendingComma = false;
+    var pendingSpace = new StringBuf();
 
     inline function flushComma(next:Int)
     {
@@ -88,6 +89,11 @@ class JsonTolerant
       {
         if (next != '}'.code && next != ']'.code) out.addChar(','.code);
         pendingComma = false;
+        if (pendingSpace.length > 0)
+        {
+          out.add(pendingSpace.toString());
+          pendingSpace = new StringBuf();
+        }
       }
     }
 
@@ -147,7 +153,10 @@ class JsonTolerant
         {
           i += 2;
           while (i + 1 < length && !(input.charCodeAt(i) == '*'.code && input.charCodeAt(i + 1) == '/'.code))
+          {
+            if (input.charCodeAt(i) == '\n'.code) (pendingComma ? pendingSpace : out).addChar('\n'.code);
             i++;
+          }
           i += 2;
           continue;
         }
@@ -163,7 +172,7 @@ class JsonTolerant
 
       if (c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code)
       {
-        if (!pendingComma) out.addChar(c);
+        (pendingComma ? pendingSpace : out).addChar(c);
         i++;
         continue;
       }

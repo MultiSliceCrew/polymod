@@ -32,7 +32,8 @@ class ModExporter
   /**
    * Polymod files that belong to the mod itself and are always exported.
    */
-  public static final KEEP:Array<String> = ['_polymod_meta.json', '_polymod_icon.png', '_polymod_settings.json', '_polymod_redirects.json', '_polymod_pack.txt'];
+  public static final KEEP:Array<String> = ['_polymod_meta.json', '_polymod_icon.png', '_polymod_settings.json', '_polymod_redirects.json', '_polymod_conditions.json',
+    '_polymod_registries.json', '_polymod_pack.txt'];
 
   static final STORED_EXTENSIONS:Array<String> = ['png', 'jpg', 'jpeg', 'ogg', 'mp3', 'mp4', 'webm', 'zip', 'astc', 'ktx', 'ktx2', 'webp', 'gif'];
 
@@ -51,6 +52,7 @@ class ModExporter
     final rules:Array<String> = exclude ?? DEFAULT_EXCLUDE;
     final result:Array<String> = [];
     final root:String = Path.removeTrailingSlashes(Path.normalize(dir));
+    final skipped:Array<String> = exclude == null && FileSystem.exists('$root/${ModManifest.file}') ? ModProject.workFolders : [];
     final stack:Array<String> = [''];
     while (stack.length > 0)
     {
@@ -58,6 +60,7 @@ class ModExporter
       final full:String = relative.length == 0 ? root : '$root/$relative';
       for (name in FileSystem.readDirectory(full))
       {
+        if (relative.length == 0 && skipped.contains(name.toLowerCase())) continue;
         final child:String = relative.length == 0 ? name : '$relative/$name';
         if (excluded(child, rules)) continue;
         if (FileSystem.isDirectory('$root/$child')) stack.push(child);

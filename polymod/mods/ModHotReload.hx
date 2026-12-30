@@ -165,7 +165,7 @@ class ModHotReload
             modId: watcher.ids[i],
             modDir: watcher.dirs[i],
             path: path,
-            assetId: 'assets/' + path,
+            assetId: ModWatcher.assetIdOf(watcher.dirs[i], path),
             extension: haxe.io.Path.extension(path).toLowerCase(),
             kind: CHANGED
           });

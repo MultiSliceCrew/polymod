@@ -150,10 +150,17 @@ class ModWatcher
       modId: ids[index],
       modDir: dirs[index],
       path: path,
-      assetId: 'assets/' + path,
+      assetId: assetIdOf(dirs[index], path),
       extension: extension,
       kind: kind
     };
+  }
+
+  public static function assetIdOf(dir:String, path:String):String
+  {
+    final layered:Null<polymod.fs.LayeredFileSystem> = Std.downcast(cast Polymod.getFileSystem(), polymod.fs.LayeredFileSystem);
+    if (layered == null) return 'assets/' + path;
+    return 'assets/' + layered.assetPathOf(haxe.io.Path.withoutDirectory(haxe.io.Path.removeTrailingSlashes(dir)), path);
   }
 
   public static function ignored(name:String):Bool

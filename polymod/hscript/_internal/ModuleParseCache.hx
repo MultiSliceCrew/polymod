@@ -115,7 +115,7 @@ class ModuleParseCache
           lock();
           diskHits++;
           unlock();
-          return cast stored;
+          return ModuleTree.rebuild(cast stored);
         }
       }
     }

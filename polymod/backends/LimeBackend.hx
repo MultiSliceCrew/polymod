@@ -668,7 +668,7 @@ class LimeModLibrary extends LimeAssetLibrary
         return soundCache.get(filePath);
       }
       #end
-      var buffer:AudioBuffer = AudioBuffer.fromFile(p.file(symbol.modId));
+      var buffer:AudioBuffer = AudioBuffer.fromFile(p.diskFile(symbol.modId));
 
       if (buffer == null)
       {
@@ -727,7 +727,7 @@ class LimeModLibrary extends LimeAssetLibrary
     var symbol = new IdAndLibrary(id, this);
     if (p.check(symbol.modId))
     {
-      var font:Null<Font> = #if openfl OpenFLFont #else Font #end.fromFile(p.file(symbol.modId));
+      var font:Null<Font> = #if openfl OpenFLFont #else Font #end.fromFile(p.diskFile(symbol.modId));
 
       if (font == null)
       {
@@ -777,7 +777,7 @@ class LimeModLibrary extends LimeAssetLibrary
     var custom = PolymodConfig.imageDecoder != null && PolymodConfig.decoderImageExtensions.contains(haxe.io.Path.extension(path).toLowerCase());
     if (!custom)
     {
-      image = Image.fromFile(path);
+      image = Image.fromFile(p.fileSystem.diskPath(path) ?? path);
       if (image != null) return image;
     }
     var bytes:Null<haxe.io.Bytes> = p.fileSystem.getFileBytes(path);
@@ -861,7 +861,7 @@ class LimeModLibrary extends LimeAssetLibrary
     var symbol = new IdAndLibrary(id, this);
     if (p.check(symbol.modId))
     {
-      return p.file(symbol.modId);
+      return p.diskFile(symbol.modId);
     }
     else if ((fallback != null))
     {
@@ -937,7 +937,7 @@ class LimeModLibrary extends LimeAssetLibrary
     var symbol = new IdAndLibrary(id, this);
     if (p.check(symbol.modId))
     {
-      var path = getPath(p.file(symbol.modId));
+      var path = p.diskFile(symbol.modId);
       if (path != null) {
         #if (js && html5)
         return Font.loadFromName(path);

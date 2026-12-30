@@ -105,7 +105,7 @@ class ModFolderState
       final stat = FileSystem.stat(path);
       if (!FileSystem.isDirectory(path)) return '${stat.size}:${stat.mtime.getTime()}';
       var result:String = 'd';
-      for (file in [PolymodConfig.modMetadataFile].concat(PolymodConfig.modIconFile))
+      for (file in [PolymodConfig.modMetadataFile, ModManifest.file].concat(PolymodConfig.modIconFile).concat(ModProject.icons))
       {
         if (!FileSystem.exists(path + '/' + file)) continue;
         final inner = FileSystem.stat(path + '/' + file);

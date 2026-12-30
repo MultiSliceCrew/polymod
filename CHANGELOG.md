@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- A mod can be a project with a `mod.json`: `id`, `name`, `version`, `authors`, `game`, `dependencies`, `permissions`, `settings`, `conditions`, `registries` and `redirects` in one file (`polymod.mods.ModManifest`). It is checked when the mod loads, with messages that name the field and suggest the right word ("did you mean"), and `ModManifest.schema()` writes a JSON schema for code editors. Mods with `_polymod_meta.json` work as before.
+- `polymod.mods.ModProject` reads the folders of these mods: `assets/`, `patches/merge|append|replace/`, `addons/<mod>/`, `variants/<name>/` and `icon.png`. The work folders `art/`, `docs/`, `source/` and `tests/` are never read by the game. `pathOf` and `sourceOf` convert between a file of the project and its path in the game.
+- `polymod.mods.ModLayer`, `ModLayerSource` and `polymod.fs.LayeredFileSystem` show the files of a mod at other paths without copying them, for games that accept mods made for another engine or an older version. Each maker of layers sees the result of the previous ones.
+- `IFileSystem.diskPath(path)` and `PolymodAssetLibrary.diskFile(id)` give the real file behind an asset, or `null` when it is inside an archive.
+- `ModProblems` also tells about mistakes in `mod.json` (`MANIFEST`), content that does not work (`CONTENT`) and mods made for another version of the game (`GAME_VERSION`, with `ModProblems.gameVersion`).
+- `ModExporter` leaves the work folders out of the file to share.
 - Compiled scripts (`.cppia`) can use classes of other compiled scripts, in the same mod or in another one. They are read first and loaded in the order they need each other, whatever their names are, and a script whose classes are missing is skipped with a message that says which ones and which mod or library could have them.
 - `PolymodCppiaClassReference.listModules()` lists every compiled script that is loaded with its classes, size, load time and what it needs, `listCppiaClassesImplementing(name)` finds the classes that implement an interface, and a compiled class can have the static functions `onScriptLoad` and `onScriptUnload`, which run when it is loaded and before it is unloaded or replaced.
 - `polymod.fs.ModFileIndex` lists the files of each mod once when it loads, so asking whether a file exists no longer reaches the disk. Loading mods in a game with thousands of files is many times faster. It has `exists`, `resolve` (the real name when only the letter case is different), `isFolder`, `list(folder, extension)` and `update`, can be read from any thread, and `PolymodAssetLibrary.indexOf(modDir)` returns the one of a loaded mod. `PolymodConfig.fileIndex` turns it off.
@@ -55,6 +61,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
 - `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
+- Scripts that were read from the disk cache ran about 9% slower than the same scripts just parsed, because their objects were made one field at a time. They are now made like the ones of the parser.
+- `ModExporter` lost `_polymod_conditions.json` and `_polymod_registries.json`, so a shared mod worked differently from the original.
+- The line and column of a mistake in a JSON file with comments pointed to the wrong place.
+- `ignoredFiles` uses the default list when it is not set, as its documentation says.
+- `Tools.map` lost the `static` of local variables and the default values of function arguments.
 - A mod icon that is empty, damaged or not a picture is left out with a warning (`MOD_INVALID_ICON`), instead of crashing games that draw it. `PolymodConfig.checkIcons` and `maxIconSize` control it.
 - Reading `ModMetadata.author` crashed when the metadata had no `contributors`.
 - Metadata that is a list, a number or a text is reported as wrong instead of loading a mod without any data.

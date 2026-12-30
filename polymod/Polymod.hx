@@ -274,7 +274,7 @@ class Polymod
 
     params.modIds ??= [];
     params.dirs ??= [];
-    params.ignoredFiles ??= [];
+    params.ignoredFiles ??= getDefaultIgnoreList();
 
     if (params.fileSystemParams == null) params.fileSystemParams = {
       modRoot: modRoot
@@ -954,8 +954,13 @@ class Polymod
   {
     if (assetLibrary == null || changes == null || changes.length == 0) return;
     var structural:Bool = false;
+    final layered:Null<polymod.fs.LayeredFileSystem> = Std.downcast(cast assetLibrary.fileSystem, polymod.fs.LayeredFileSystem);
     for (change in changes)
-      if (change.kind != polymod.mods.ModWatcher.ModChangeKind.CHANGED) structural = true;
+    {
+      final moved:Bool = change.kind != polymod.mods.ModWatcher.ModChangeKind.CHANGED;
+      if (moved) structural = true;
+      if (layered != null && (moved || change.path == polymod.mods.ModManifest.file)) layered.forgetLayers(haxe.io.Path.withoutDirectory(change.modDir));
+    }
     assetLibrary.forget([for (change in changes) change.assetId], structural);
   }
 

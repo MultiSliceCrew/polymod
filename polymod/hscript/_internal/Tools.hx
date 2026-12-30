@@ -365,14 +365,29 @@ class Tools
     }
   }
 
+  public static function mapArguments(args:Array<Argument>, f:Expr->Expr):Array<Argument>
+  {
+    if (args == null) return null;
+    return [
+      for (arg in args)
+        {
+          name: arg.name,
+          t: arg.t,
+          opt: arg.opt,
+          rest: arg.rest,
+          value: arg.value == null ? null : f(arg.value)
+        }
+    ];
+  }
+
   public static function map(e:Expr, f:Expr->Expr)
   {
     var edef = switch (expr(e))
     {
       case EConst(_), EIdent(_), EBreak, EContinue, EEReg(_): expr(e);
       case ECast(e, t): ECast(f(e), t);
-      case EVar(n, t, e): EVar(n, t, if (e != null) f(e) else null);
-      case EFinal(n, t, e): EFinal(n, t, if (e != null) f(e) else null);
+      case EVar(n, t, e, s): EVar(n, t, if (e != null) f(e) else null, s);
+      case EFinal(n, t, e, s): EFinal(n, t, if (e != null) f(e) else null, s);
       case EParent(e): EParent(f(e));
       case EBlock(el): EBlock([for (e in el) f(e)]);
       case EField(e, fi): EField(f(e), fi);
@@ -384,7 +399,7 @@ class Tools
       case EDoWhile(c, e): EDoWhile(f(c), f(e));
       case EFor(v, it, e): EFor(v, f(it), f(e));
       case EForGen(it, e): EForGen(f(it), f(e));
-      case EFunction(args, e, name, t): EFunction(args, f(e), name, t);
+      case EFunction(args, e, name, t): EFunction(mapArguments(args, f), f(e), name, t);
       case EReturn(e): EReturn(if (e != null) f(e) else null);
       case EArray(e, i): EArray(f(e), f(i));
       case EArrayDecl(el): EArrayDecl([for (e in el) f(e)]);

@@ -29,7 +29,7 @@ class ModLayout
 
   public static function markers():Array<String>
   {
-    final result:Array<String> = [PolymodConfig.modMetadataFile];
+    final result:Array<String> = [PolymodConfig.modMetadataFile, ModManifest.file];
     for (icon in PolymodConfig.modIconFile)
       if (!result.contains(icon)) result.push(icon);
     for (marker in extraMarkers)
@@ -160,7 +160,15 @@ class ModLayout
 
     final base:String = root ?? dir;
     final metadataPath:String = Path.join([base, PolymodConfig.modMetadataFile]);
-    if (!FileSystem.exists(metadataPath))
+    final manifestPath:String = Path.join([base, ModManifest.file]);
+    if (FileSystem.exists(manifestPath))
+    {
+      final manifest:ModManifest = ModManifest.parse(File.getContent(manifestPath));
+      for (issue in manifest.issues)
+        if (issue.serious) issues.push(InvalidMetadata(base, issue.message));
+      if (!Lambda.exists(ModProject.icons, icon -> FileSystem.exists(Path.join([base, icon])))) issues.push(MissingIcon(base));
+    }
+    else if (!FileSystem.exists(metadataPath))
     {
       if (requireMetadata) issues.push(MissingMetadata(base));
     }
@@ -208,8 +216,8 @@ class ModLayout
       case Missing(path): '$path does not exist';
       case Empty(path): '$path is empty';
       case Nested(path, root): 'The mod files are inside ${root.substr(Path.normalize(path).length + 1)} instead of the mod folder';
-      case MissingMetadata(_): 'Missing ${PolymodConfig.modMetadataFile}';
-      case InvalidMetadata(_, reason): '${PolymodConfig.modMetadataFile} is invalid: $reason';
+      case MissingMetadata(_): 'Missing ${ModManifest.file}';
+      case InvalidMetadata(_, reason): 'The mod information is wrong: $reason';
       case MissingIcon(_): 'No mod icon';
       case Junk(_, list): 'Leftover system files: ${list.join(', ')}';
     }

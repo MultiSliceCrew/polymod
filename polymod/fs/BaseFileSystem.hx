@@ -5,6 +5,7 @@ import polymod.Polymod.ModMetadata;
 import polymod.Polymod.PolymodErrorOrigin;
 import polymod.fs.PolymodFileSystem.IFileSystem;
 import polymod.fs.PolymodFileSystem.PolymodFileSystemParams;
+import polymod.mods.ModManifest;
 import polymod.mods.ModProblems;
 import polymod.util.Util;
 import polymod.util.VersionUtil;
@@ -83,6 +84,17 @@ abstract class BaseFileSystem implements IFileSystem
   public function getFileContent(path:String):Null<String>
   {
     return getFileBytes(path)?.toString();
+  }
+
+  /**
+   * Where a file is on the disk, for the parts of a game that open files by themselves, such as videos and fonts.
+   *
+   * @param path The path of the file.
+   * @return A path that the system can open, or `null` when the file is not on the disk by itself.
+   */
+  public function diskPath(path:String):Null<String>
+  {
+    return null;
   }
 
   #if lime
@@ -359,6 +371,7 @@ abstract class BaseFileSystem implements IFileSystem
       else
       {
         ModProblems.clear(dirName, METADATA);
+        var label:String = exists(Util.pathJoin(modPath, ModManifest.file)) ? ModManifest.file : PolymodConfig.modMetadataFile;
         var metaText:Null<String> = null;
         try
         {
@@ -368,7 +381,7 @@ abstract class BaseFileSystem implements IFileSystem
         if (metaText == null || metaText == '')
         {
           Polymod.warning(MOD_MISSING_METADATA, 'Could not read mod metadata file for mod "$dirName"', origin);
-          ModProblems.report(dirName, METADATA, metaText == null ? '${PolymodConfig.modMetadataFile} can\'t be read.' : '${PolymodConfig.modMetadataFile} is empty.', true);
+          ModProblems.report(dirName, METADATA, metaText == null ? '$label can\'t be read.' : '$label is empty.', true);
           return null;
         }
 
@@ -377,7 +390,7 @@ abstract class BaseFileSystem implements IFileSystem
         {
           var reason:Null<String> = polymod.format.JsonTolerant.problem(metaText);
           if (reason == null) reason = StringTools.startsWith(StringTools.trim(polymod.format.JsonTolerant.clean(metaText)), '{') ? 'one of the fields has a wrong value' : 'it has to start with { and end with }';
-          ModProblems.report(dirName, METADATA, '${PolymodConfig.modMetadataFile} is wrong, $reason.', true);
+          ModProblems.report(dirName, METADATA, '$label is wrong, $reason.', true);
         }
       }
 

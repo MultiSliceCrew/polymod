@@ -9,6 +9,12 @@ enum abstract ModProblemKind(String) to String
 {
   var METADATA = 'metadata';
 
+  var MANIFEST = 'manifest';
+
+  var CONTENT = 'content';
+
+  var GAME_VERSION = 'game_version';
+
   var ICON = 'icon';
 
   var DEPENDENCY = 'dependency';
@@ -38,6 +44,8 @@ typedef ModProblem =
 class ModProblems
 {
   public static var onProblem:Null<ModProblem->Void> = null;
+
+  public static var gameVersion:String = '';
 
   static final problems:SafeMap<Array<ModProblem>> = new SafeMap<Array<ModProblem>>();
 
@@ -110,6 +118,7 @@ class ModProblems
     clear(null, DEPENDENCY);
     clear(null, CYCLE);
     clear(null, INCOMPATIBLE);
+    clear(null, GAME_VERSION);
 
     final result:Array<ModProblem> = [];
     function add(modId:String, kind:ModProblemKind, message:String, serious:Bool):Void
@@ -130,6 +139,12 @@ class ModProblems
     {
       add(pair.a, INCOMPATIBLE, 'Can\'t be used together with "${pair.b}".', true);
       add(pair.b, INCOMPATIBLE, 'Can\'t be used together with "${pair.a}".', true);
+    }
+    if (gameVersion != '') for (mod in enabled)
+    {
+      final rule:Null<String> = mod.metadata?.get('game');
+      if (rule == null || polymod.util.VersionUtil.match(gameVersion, polymod.util.VersionUtil.coerceRule(rule))) continue;
+      add(mod.id, GAME_VERSION, 'Was made for version $rule of the game, and this one is $gameVersion.', true);
     }
     return result;
   }

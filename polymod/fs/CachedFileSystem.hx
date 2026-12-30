@@ -264,6 +264,11 @@ class CachedFileSystem implements IFileSystem
     return inner.getFileBytes(path);
   }
 
+  public function diskPath(path:String):Null<String>
+  {
+    return inner.diskPath(path);
+  }
+
   public function getFileBytesByModId(path:String, modId:String):Null<Bytes>
   {
     return inner.getFileBytesByModId(path, modId);

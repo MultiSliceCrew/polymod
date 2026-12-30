@@ -114,6 +114,15 @@ class SysFileSystem extends BaseFileSystem
     return sys.io.File.getBytes(path);
   }
 
+  public override function diskPath(path:String):Null<String>
+  {
+    #if (!windows)
+    return getPathLike(path);
+    #else
+    return sys.FileSystem.exists(path) ? path : null;
+    #end
+  }
+
   public override function onLoadMod(modId:String):Void
   {
     if (!PolymodConfig.fileLock) return;

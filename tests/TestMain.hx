@@ -32,10 +32,12 @@ class TestMain
     run("conditional folders", testConditionalFolders);
     run("json inheritance", testJsonExtends);
     run("quick replacement", testReplace);
-    run("file index", testReplace);
-    run("broken mods", testReplace);
-    run("dependency order", testReplace);
+    run("file index", testFileIndex);
+    run("broken mods", testBrokenMods);
+    run("dependency order", testDependencyOrder);
     run("mod registries", testRegistries);
+    run("mod.json", testManifest);
+    run("project folders", testProject);
     run("mod rules", testRules);
     run("mod permissions", testPermissions);
     run("mod conflicts", testConflicts);
@@ -196,7 +198,7 @@ class TestMain
     cache.clear();
     var second = cache.parse(source, 'Cached.hxc');
     assertEquals(1, cache.stats().diskHits);
-    assertEquals(canonical(first), canonical(second));
+    assertEquals(canonical(polymod.hscript._internal.ModuleTree.rebuild(first)), canonical(second));
     cache.clear();
     cache.parse(source + ' ', 'Cached.hxc');
     assertEquals(2, cache.stats().diskWrites);
@@ -788,6 +790,95 @@ class TestMain
 
     warnings = initMods(["base/songs/a/Inst.ogg" => "a", "base/songs/b/Inst.ogg" => "b", "top/_replace/Inst.ogg" => "n"], ["base", "top"]);
     assertTrue(warnings.length == 1 && warnings[0].indexOf("could replace 2 files") != -1, 'an ambiguous name is explained: $warnings');
+  }
+
+  static function testManifest():Void
+  {
+    var good = polymod.mods.ModManifest.parse('{
+      // comments are fine
+      "id": "neon-week", "name": "Neon Week", "version": "1.2", "authors": ["Ana", {"name": "Beto", "role": "Music"}],
+      "game": ">=0.1.0", "dependencies": {"other": "^1.0.0", "more": ">=1.0.0 <2.0.0"}, "settings": [{"id": "hard", "type": "bool"}],
+    }');
+    assertEquals("", [for (issue in good.issues) issue.message].join(" "));
+    assertTrue(good.isValid(), "a good manifest");
+    var metadata = good.toMetadata("folder");
+    assertEquals("Neon Week", metadata.title);
+    assertEquals("1.2", metadata.mod_version);
+    assertEquals(">=0.1.0", metadata.metadata.game);
+    assertEquals('[{"id":"hard","type":"bool"}]', good.sections().get("_polymod_settings.json"));
+    var parsed = polymod.Polymod.ModMetadata.fromJsonStr(haxe.Json.stringify(metadata));
+    assertEquals("Ana,Beto", [for (person in parsed.contributors) person.name].join(","));
+    assertTrue(polymod.util.VersionUtil.match("1.5.0", parsed.dependencies.get("other")), "rules are kept");
+
+    var bad = polymod.mods.ModManifest.parse('{"id": "Neon Week", "name": "x", "version": "one", "dependencys": {}, "global": "yes", "dependencies": {"a": "new"}, "hp": 2}');
+    var messages = [for (issue in bad.issues) issue.message].join("\n");
+    assertTrue(!bad.isValid(), "a bad manifest");
+    for (part in ['did you mean "dependencies"', '"id" can only have', '"version" has to be a version', '"global" has to be true or false', 'version of a that', '"hp" is not a field'])
+      assertTrue(messages.indexOf(part) >= 0, '$part in\n$messages');
+    assertTrue(polymod.mods.ModManifest.parse('{"id": "a",\n "name" "b"}').issues[0].message.toLowerCase().indexOf("line 2") > 0, "the line is told");
+    assertTrue(!polymod.mods.ModManifest.parse("[]").readable && !polymod.mods.ModManifest.parse("").readable, "other things are not a manifest");
+
+    var text = polymod.mods.ModManifest.fromMetadata({title: "Old", mod_version: "2.0.0", contributors: [{name: "Ana"}], description: "", isGlobal: true, metadata: {hud: "own"}},
+      ["_polymod_settings.json" => [{id: "x"}]], "Old Mod!");
+    var again = polymod.mods.ModManifest.parse(text);
+    assertEquals("", [for (issue in again.issues) issue.message].join(" "));
+    assertEquals("old-mod", again.text("id"));
+    assertEquals("own", again.get("metadata").hud);
+    assertEquals("Ana", again.get("authors")[0]);
+    assertTrue(again.get("global") == true && again.sections().exists("_polymod_settings.json"), "nothing is lost");
+    assertTrue(polymod.mods.ModManifest.schema().properties.version.pattern != null, "the schema has every field");
+  }
+
+  static function testProject():Void
+  {
+    var memory = new MemoryFileSystem({modRoot: "mods"});
+    for (path => text in [
+      "neon/mod.json" => '{"id": "neon", "name": "Neon", "version": "1.0.0", "conditions": {"extras/": "mod:none"}, "homepage": "nope"}',
+      "neon/icon.png" => "icon",
+      "neon/README.md" => "read me",
+      "neon/assets/gameplay/bf.json" => '{"new": 1}',
+      "neon/patches/merge/gameplay/stage.json" => '{"zoom": 2}',
+      "neon/patches/replace/sky.png" => "new sky",
+      "neon/addons/base/assets/gameplay/base-only.json" => "{}",
+      "neon/addons/none/assets/gameplay/none-only.json" => "{}",
+      "neon/scripts/modules/a.hxc" => "",
+      "neon/art/sky.psd" => "big",
+      "base/_polymod_meta.json" => META,
+      "base/gameplay/stage.json" => '{"zoom": 1, "name": "x"}',
+      "base/gameplay/bf.json" => '{"old": 1}',
+      "base/ui/sky.png" => "sky"
+    ])
+      addModFile(memory, 'mods/$path', text);
+    var files = new polymod.fs.LayeredFileSystem(memory);
+    assertTrue(files.exists("mods/neon/gameplay/bf.json") && files.isDirectory("mods/neon/gameplay"), "assets go to the root");
+    assertTrue(!files.exists("mods/neon/art/sky.psd") && !files.isDirectory("mods/neon/art"), "work files are left out");
+    assertEquals("icon", files.getFileContent("mods/neon/_polymod_icon.png"));
+    var list = files.readDirectoryRecursive("mods/neon");
+    list.sort(Reflect.compare);
+    assertEquals("README.md,_compat/base/gameplay/base-only.json,_compat/none/gameplay/none-only.json,_merge/gameplay/stage.json,_polymod_conditions.json,_polymod_icon.png,_polymod_meta.json,_replace/sky.png,gameplay/bf.json,icon.png,mod.json,scripts/modules/a.hxc", list.join(","));
+    assertEquals("gameplay/bf.json", files.assetPathOf("neon", "assets/gameplay/bf.json"));
+    for (path in list)
+      if (path.indexOf("_polymod_") != 0) assertEquals(path, polymod.mods.ModProject.pathOf(polymod.mods.ModProject.sourceOf(path)));
+
+    Polymod.init({
+      modRoot: "mods",
+      dirs: ["base", "neon"],
+      framework: CUSTOM,
+      customBackend: tests.TestLayeredBackend,
+      customFilesystem: files,
+      useScriptedClasses: false,
+      skipDependencyChecks: true,
+      errorCallback: function(error) {}
+    });
+    var library = polymod.backends.PolymodAssetLibrary.active;
+    assertEquals("mods/neon/gameplay/bf.json", library.file("assets/gameplay/bf.json"));
+    assertEquals("mods/neon/_replace/sky.png", library.file("assets/ui/sky.png"));
+    assertEquals("new sky", files.getFileContent(library.file("assets/ui/sky.png")));
+    assertTrue(library.check("assets/gameplay/base-only.json") && !library.check("assets/gameplay/none-only.json"), "add-ons need their mod");
+    var merged = haxe.Json.parse(library.mergeAndAppendText("assets/gameplay/stage.json", files.getFileContent("mods/base/gameplay/stage.json")));
+    assertTrue(merged.zoom == 2 && merged.name == "x", "patches are used");
+    assertEquals("Neon", Polymod.getModMetadata("neon").title);
+    assertTrue(polymod.mods.ModProblems.summary("neon").indexOf("https://") > 0, "problems are told");
   }
 
   static function testRegistries():Void

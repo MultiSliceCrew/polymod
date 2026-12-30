@@ -486,6 +486,11 @@ class ModPack
 
   static function readMeta(dir:String):Dynamic
   {
+    if (FileSystem.exists('$dir/${ModManifest.file}'))
+    {
+      final manifest:ModManifest = ModManifest.parse(File.getContent('$dir/${ModManifest.file}'));
+      if (manifest.readable) return manifest.toMetadata(Path.withoutDirectory(dir));
+    }
     for (file in ['_polymod_meta.json', 'pack.json'])
     {
       if (!FileSystem.exists('$dir/$file')) continue;

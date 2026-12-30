@@ -78,6 +78,11 @@ class SysZipFileSystem extends SysFileSystem
   }
   #end
 
+  public override function diskPath(path:String):Null<String>
+  {
+    return fileLocations.get(path) != null || fileDirectories.exists(path) ? null : super.diskPath(path);
+  }
+
   public override function onLoadMod(modId:String):Void
   {
     if (!PolymodConfig.fileLock) return;
