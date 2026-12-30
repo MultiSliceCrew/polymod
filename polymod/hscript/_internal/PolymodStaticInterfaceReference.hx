@@ -66,7 +66,8 @@ class PolymodStaticInterfaceReference
   public static function cacheScriptedInterfaces():Void
   {
     @:privateAccess
-    for (key in Interp._scriptInterfaceDescriptors.keys())
+    var keys:Array<String> = [for (key in Interp._scriptInterfaceDescriptors.keys()) key];
+    for (key in keys)
     {
       tryBuild(key);
     }
@@ -79,7 +80,8 @@ class PolymodStaticInterfaceReference
   public static function clearScriptedInterfaces():Void
   {
     @:privateAccess
-    for (key in Interp._scriptInterfaceDescriptors.keys())
+    var keys:Array<String> = [for (key in Interp._scriptInterfaceDescriptors.keys()) key];
+    for (key in keys)
     {
       var ref = _interfaceCache.get(key);
       if (ref != null)
@@ -88,7 +90,7 @@ class PolymodStaticInterfaceReference
         ref._fieldsDecl.clear();
         ref._fieldsDecl = null;
       }
-      _interfaceCache.remove(ref.id);
+      _interfaceCache.remove(key);
     }
   }
 
@@ -107,10 +109,20 @@ class PolymodStaticInterfaceReference
     {
       if (_interfaceCache.exists(id)) return _interfaceCache.get(id);
 
-      var ref:PolymodStaticInterfaceReference = new PolymodStaticInterfaceReference(id);
-      _interfaceCache.set(id, ref);
+      try
+      {
+        var ref:PolymodStaticInterfaceReference = new PolymodStaticInterfaceReference(id);
+        _interfaceCache.set(id, ref);
 
-      return ref;
+        return ref;
+      }
+      catch (e:String)
+      {
+        Polymod.error(SCRIPT_PARSE_FAILED, 'Failed to load interface "$id", script classes cannot implement it:\n$e', SCRIPT_RUNTIME);
+        @:privateAccess Interp._scriptInterfaceDescriptors.remove(id);
+        Interp.registryStamp++;
+        return null;
+      }
     }
   }
 
@@ -224,7 +236,7 @@ class PolymodStaticInterfaceReference
     if (_fieldsDecl != null) return _fieldsDecl;
 
     // `getBaseInterfaceField` is only called if the id isn't a scripted class, otherwise their caches are fetched instead.
-    _fieldsDecl = interfaceDecl != null ? getScriptInterfaceFields(id) : getBaseInterfaceFields(id);
+    _fieldsDecl = interfaceDecl != null ? getScriptInterfaceFields(id, []) : getBaseInterfaceFields(id);
     return _fieldsDecl;
   }
 
@@ -282,10 +294,18 @@ class PolymodStaticInterfaceReference
     }
   }
 
-  public function getScriptInterfaceFields(key:String):InterfaceFields
+  /**
+   * @param key The interface to get fields for.
+   * @param chain The interfaces we've previously fetched. Used to detect circular dependencies.
+   */
+  public function getScriptInterfaceFields(key:String, chain:Array<String>):InterfaceFields
   {
+    var currentChain:Array<String> = chain.concat([key]);
+    if (chain.contains(key)) throw 'Interfaces form a circular dependency: ${currentChain.join('->')}';
+
     var fieldsDecl = new InterfaceFields();
     var scriptDecl = Interp.findScriptInterfaceDescriptor(key);
+    if (scriptDecl == null) throw 'Interface "$key" is not loaded.';
 
     fieldsDecl.set(key, scriptDecl.fields);
 
@@ -307,7 +327,7 @@ class PolymodStaticInterfaceReference
           }
           else
           {
-            extendFieldsList = getScriptInterfaceFields(fullName);
+            extendFieldsList = getScriptInterfaceFields(fullName, currentChain);
           }
           appendInterfaceToList(fieldsDecl, extendFieldsList);
         default:

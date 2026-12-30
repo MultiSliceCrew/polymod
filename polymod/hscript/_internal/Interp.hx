@@ -67,6 +67,10 @@ class Interp
   private static var _scriptEnumDescriptors:SafeMap<EnumDecl> = new SafeMap<EnumDecl>();
   private static var _scriptTypedefs:Map<String, Bool> = new Map<String, Bool>();
 
+  /**
+   * Changes when the registry changes.
+   * Compare with the lookup stamp to ensure any local chaches stay up-to-date.
+   */
   public static var registryStamp:Int = 0;
   public static var nullSafeAccess:Bool = false;
 
@@ -1114,10 +1118,15 @@ class Interp
             if (v.set != null && (v.set == 'never' || v.set == 'set' && v.get != null && v.get == 'get') && field.meta.findIndex((m) -> m.name == ':isVar') == -1)
               continue;
 
-            var value:Dynamic = PolymodScriptClass.getScriptClassStaticField(key, field.name);
+            // Getting the static field with getScriptClassStaticField can call the initializer for unaccessed fields.
+            // If this throws an error, it can cause other values to not be saved.
+
+            // Read the stored value directly.
+            var prefixedName:String = '$key#${field.name}';
+            if (!this.variables.exists(prefixedName)) continue;
 
             persistentFields ??= new Map<String, Dynamic>();
-            persistentFields.set(field.name, value);
+            persistentFields.set(field.name, this.variables.get(prefixedName));
           default:
             // Don't save functions.
         }
@@ -4814,15 +4823,15 @@ class Interp
       return PolymodScriptClass.isOfType;
     }
 
+    var oCls:String = Util.getTypeNameOf(o);
+
     // Backwards compatibility for scripts using HScriptedClass.init
     // isHScriptedClass(o) only works with class instances
     // so we look for a specific field to double-check the type
-    if ((f == 'init' || f == 'scriptInit') && o._isHScriptedClass)
+    if ((f == 'init' || f == 'scriptInit') && o._isHScriptedClass && PolymodScriptClass.hscriptedClassesImpls.contains(oCls))
     {
       return Reflect.makeVarArgs((args:Array<Dynamic>) -> return o.scriptInit(args[0], args.slice(1)));
     }
-
-    var oCls:String = Util.getTypeNameOf(o);
 
     #if POLYMOD_STRICT_SYNTAX
     if (!checkPrivateAccess(o, f))
@@ -6207,6 +6216,43 @@ class Interp
       }
     }
 
+    // Once all superclasses are resolved, look for circular inheritance and report them.
+    var circularExtends:Map<String, String> = [];
+
+    for (path => cls in _scriptClassDescriptors)
+    {
+      var allPaths:Array<String> = [];
+      var currentPath:Null<String> = path;
+
+      while (currentPath != null && !allPaths.contains(currentPath))
+      {
+        allPaths.push(currentPath);
+
+        var superClassDesc = _scriptClassDescriptors.get(currentPath);
+        var superClass:Null<CType> = superClassDesc?.extend;
+
+        if (superClass != null) {
+          currentPath = Printer.printType(superClass);
+          currentPath = currentPath.split('<')[0]; // Remove type parameters
+        } else {
+          currentPath = null;
+        }
+      }
+
+      if (currentPath != null) {
+        allPaths.push(currentPath);
+        // Record the circular path.
+        circularExtends.set(path, allPaths.join('->'));
+      }
+    }
+
+    for (path => chain in circularExtends)
+    {
+      // Report invalid circular dependencies and exclude them.
+      Polymod.error(SCRIPT_PARSE_FAILED, 'Could not load scripted class "$path", its superclasses form a circular dependency: $chain', SCRIPT_RUNTIME);
+      _scriptClassDescriptors.remove(path);
+      registryStamp++;
+    }
 
     function removeInterface(path:String)
     {
@@ -6448,11 +6494,6 @@ class Interp
           // Check if this is a scripted class.
           if (resolveImportedScriptClass(classImport))
           {
-            if (PolymodScriptClass.blacklistedScriptClasses.contains(classImport.fullPath))
-            {
-              validImports.set(classImport.name, null);
-              continue;
-            }
             validImports.set(classImport.name, classImport);
             continue;
           }

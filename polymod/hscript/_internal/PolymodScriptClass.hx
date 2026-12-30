@@ -336,6 +336,28 @@ class PolymodScriptClass
   /**
    * STATIC PROPERTIES
    */
+
+
+  /**
+   * Defines a list of classes that implement `HScriptedClass`
+   * This is here for backwards compatibility before being able to extend everything deprecating this interface.
+   *
+   * If a class implemented this interface before this change, then calling `init` or `scriptInit` will initialize the script.
+   * Otherwise, it will call the original static function of class.
+   */
+  public static var hscriptedClassesImpls(get, never):Array<String>;
+
+  static function get_hscriptedClassesImpls():Array<String>
+  {
+    if (_hscriptedClassesImpls == null)
+    {
+      _hscriptedClassesImpls = PolymodScriptClassMacro.listHScriptedClasses();
+    }
+    return _hscriptedClassesImpls;
+  }
+
+  static var _hscriptedClassesImpls:Array<String> = null;
+
   /**
    * Define a list of all the abstracts we have available at compile time,
    * and map them to internal implementation classes.
@@ -702,6 +724,11 @@ class PolymodScriptClass
           return false;
       }
     }
+    catch (err:Dynamic)
+    {
+      Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}:\n${err}', SCRIPT_RUNTIME);
+      return false;
+    }
   }
 
   #if lime
@@ -719,7 +746,6 @@ class PolymodScriptClass
       try
       {
         registerScriptClassByString(text, path);
-        promise.complete(true);
       }
       catch (err:Expr.Error)
       {
@@ -739,7 +765,17 @@ class PolymodScriptClass
             Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}#${errLine}: ' + '\n' + 'An unknown error occurred: ${err}', SCRIPT_RUNTIME);
         }
         promise.error(err);
+        return;
       }
+      catch (err:Dynamic)
+      {
+        Polymod.error(SCRIPT_PARSE_FAILED, 'Error while parsing script ${path}:\n${err}', SCRIPT_RUNTIME);
+        promise.error(err);
+        return;
+       }
+
+      // ALWAYS complete if an error isn't thrown.
+      promise.complete(true);
     }).onError((err) -> {
       if (err == '404')
       {
