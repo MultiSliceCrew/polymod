@@ -1,0 +1,929 @@
+Every case is a small script and what it has to give.
+`s` is a plain script. `c` is the body of a class with a `test` function, and what is above `---` goes before the class.
+`CLS` is the name of that class, and `t.` is its package.
+### s string-interp => a3b7
+var x = 3; var y = {z: 7}; 'a${x}b${y.z}';
+### s string-interp-simple => v=5!
+var v = 5; 'v=$v!';
+### s string-dollar => cost $5
+'cost $$5';
+### s nested-interp => 1-2
+var a = [1,2]; '${a.map(v -> '$v').join('-')}';
+### s ternary-chain => b
+var a = 2; a == 1 ? 'a' : a == 2 ? 'b' : 'c';
+### s if-expr => 4
+var x = if (true) 4 else 5; x;
+### s block-expr => 6
+var x = { var a = 2; a * 3; }; x;
+### s try-expr => fb
+var x = try { throw 'x'; } catch (e:Dynamic) 'fb'; x;
+### s try-typed => str:boo
+try { throw 'boo'; } catch (e:Int) 'int' catch (e:String) 'str:' + e;
+### s try-exception => boo
+try { throw 'boo'; } catch (e) e.message;
+### s throw-exception => hey
+try { throw new haxe.Exception('hey'); } catch (e:haxe.Exception) e.message;
+### s switch-multi => x
+switch (3) { case 1, 2: 'a'; case 3 | 4: 'x'; default: 'z'; }
+### s switch-guard => mid
+var n = 5; switch (n) { case _ if (n > 10): 'big'; case v if (v > 3): 'mid'; default: 'low'; }
+### s switch-object => 3
+switch ({a: 1, b: 2}) { case {a: 1, b: x}: x + 1; case _: 0; }
+### s switch-array-len => two
+switch ([1, 2]) { case []: 'none'; case [_]: 'one'; case [_, _]: 'two'; case _: 'more'; }
+### s switch-string => ok
+switch ('abc') { case 'x': 'no'; case 'abc': 'ok'; default: 'no'; }
+### s switch-null => n
+switch (null) { case null: 'n'; default: 'd'; }
+### s switch-no-default => null
+switch (4) { case 1: 'a'; }
+### s while-break => 5
+var i = 0; while (true) { i++; if (i == 5) break; } i;
+### s do-while => 3
+var i = 0; do { i++; } while (i < 3); i;
+### s for-continue => 4
+var s = 0; for (i in 0...5) { if (i % 2 == 1) continue; s += i == 4 ? 2 : i; } s;
+### s for-map => a1b2
+var m = ['a' => 1, 'b' => 2]; var o = []; for (k => v in m) o.push(k + v); o.sort((a, b) -> a < b ? -1 : 1); o.join('');
+### s for-array-kv => 0a1b
+var o = ''; for (i => v in ['a', 'b']) o += i + v; o;
+### s array-comp => 0,4,16
+[for (i in 0...5) if (i % 2 == 0) i * i].join(',');
+### s array-comp-nested => 00,01,10,11
+[for (a in 0...2) for (b in 0...2) '$a$b'].join(',');
+### s array-comp-while => 0,1,2
+var i = 0; [while (i < 3) i++].join(',');
+### s map-comp => 9
+var m = [for (i in 0...4) i => i * i]; m.get(3);
+### s map-access => 5
+var m = new Map(); m['a'] = 5; m['a'];
+### s map-int => 7
+var m:Map<Int, Int> = [1 => 7]; m[1];
+### s map-exists => true
+var m = ['x' => null]; m.exists('x');
+### s arrow-multi => 5
+var f = (a, b) -> { var c = a + b; return c; }; f(2, 3);
+### s arrow-noargs => 9
+var f = () -> 9; f();
+### s arrow-single => 4
+var f = a -> a * 2; f(2);
+### s default-arg => 12
+function f(a, b = 10) { return a + b; } f(2);
+### s optional-arg => null
+function f(a, ?b) { return b; } f(2);
+### s bind => 7
+var f = (a, b) -> a + b; var g = f.bind(3); g(4);
+### s bind-hole => 2
+var f = (a, b) -> a - b; var g = f.bind(_, 3); g(5);
+### s recursion => 120
+function f(n) return n <= 1 ? 1 : n * f(n - 1); f(5);
+### s closures-loop => 0,1,2
+var fs = []; for (i in 0...3) fs.push(() -> i); fs.map(f -> f()).join(',');
+### s bitops => 6
+(4 | 2) ^ 0 & 15;
+### s shift => 8 2 1073741823
+(1 << 3) + ' ' + (8 >> 2) + ' ' + (-1 >>> 2);
+### s neg-mod => -1
+-5 % 2;
+### s hex => 255
+0xFF;
+### s binary => 5
+0b101;
+### s underscore-num => 1000000
+1_000_000;
+### s float-exp => 1500
+1.5e3;
+### s float-dot => 0.5
+.5;
+### s int-div => 2.5
+5 / 2;
+### s std-int => 2
+Std.int(5 / 2);
+### s incr-prefix => 2,1
+var a = 1; var b = ++a; var c = a--; b + ',' + a;
+### s compound-assign => 7
+var a = 1; a += 9; a -= 3; a;
+### s compound-shift => 16
+var a = 1; a <<= 4; a;
+### s field-assign => 5
+var o = {a: 1}; o.a = 5; o.a;
+### s field-compound => 6
+var o = {a: 1}; o.a += 5; o.a;
+### s array-compound => 6
+var o = [1]; o[0] += 5; o[0];
+### s null-safe-nav => null
+var o = null; o?.a?.b;
+### s null-safe-call => null
+var o = null; o?.foo(3);
+### s null-coal => 3
+var o = null; o ?? 3;
+### s null-coal-chain => 4
+var a = null; var b = null; a ?? b ?? 4;
+### s is-op => true
+('a' is String) && !(3 is String);
+### s cast => 3
+cast(3, Int);
+### s cast-unsafe => 3
+var x:Dynamic = cast 3; x;
+### s type-check => 3
+(3 : Int);
+### s typed-vars => ok
+var a:Array<Int> = []; var m:Map<String, Array<Int>> = new Map(); var f:Int->Void = null; var g:(a:Int, ?b:String)->Bool = null; var o:{a:Int, ?b:String} = {a: 1}; 'ok';
+### s anon-method => 5
+var o = {f: function(x) return x + 1}; o.f(4);
+### s this-less-string-methods => A,b
+'a,b'.split(',').map(s -> s == 'a' ? s.toUpperCase() : s).join(',');
+### s string-using => true
+StringTools.startsWith('hello', 'he');
+### s lambda => 6
+Lambda.fold([1, 2, 3], (a, b) -> a + b, 0);
+### s regex => 12
+var r = ~/([0-9]+)/; r.match('ab12c'); r.matched(1);
+### s eregi => true
+~/ABC/i.match('xabcx');
+### s int-iter => 10
+var s = 0; for (i in 0...5) s += i; s;
+### s array-iter-remove => 2,3
+var a = [1, 2, 3]; a.remove(1); a.join(',');
+### s array-access-oob => null
+var a = [1]; a[5];
+### s array-sort => 3,2,1
+var a = [1, 3, 2]; a.sort((x, y) -> y - x); a.join(',');
+### s array-filter-map => 4,16
+[1, 2, 3, 4].filter(v -> v % 2 == 0).map(v -> v * v).join(',');
+### s array-contains => true
+[1, 2].contains(2);
+### s date => true
+Date.now().getFullYear() > 2000;
+### s reflect => 1
+var o = {a: 1}; Reflect.field(o, 'a');
+### s type-api => String
+Type.getClassName(String);
+### s math => 3
+Math.floor(3.7);
+### s uninit => null
+var a; a;
+### s multi-var => 3
+var a = 1, b = 2; a + b;
+### s final-local => 3
+final a = 3; a;
+### s comment-styles => 1
+/* a */ // b
+/** c */ 1;
+### s metadata-expr => 3
+@:keep var a = 3; a;
+### s string-escapes => a	b\"
+'a\tb\\"';
+### s unicode-escape => é
+'\u00e9';
+### s char-code => 97
+'a'.code;
+### s nested-func => 8
+function a() { function b() return 4; return b() * 2; } a();
+### s early-return => 1
+function f(x) { if (x) return 1; return 2; } f(true);
+### s void-return => null
+function f() { return; } f();
+### s for-in-iterator => 3
+var m = ['a' => 1, 'b' => 2]; var s = 0; for (v in m.iterator()) s += v; s;
+### s for-keys => 2
+var m = ['a' => 1, 'b' => 2]; var s = 0; for (v in m.keys()) s++; s;
+### s macro-if => cpp-no
+#if cpp 'cpp-yes' #else 'cpp-no' #end;
+### s cond-comp => a
+#if (sys && !js) 'a' #else 'b' #end;
+### s safe-assign => 4
+var o = {a: null}; o.a ??= 4; o.a;
+### s string-cmp => true
+'a' < 'b';
+### s nested-array => 4
+[[1, 2], [3, 4]][1][1];
+### s object-spread-iter => a,b
+Reflect.fields({a: 1, b: 2}).join(',');
+### s switch-in-func => 2
+function f(x) { switch (x) { case 1: return 2; default: return 3; } } f(1);
+### s switch-block => 5
+switch (1) { case 1: var a = 2; var b = 3; a + b; default: 0; }
+### s shadow => 1
+var a = 1; { var a = 2; } a;
+### s trailing-comma => 2
+[1, 2,].length;
+### s obj-trailing => 1
+var o = {a: 1,}; o.a;
+### s call-trailing => 3
+function f(a, b) return a + b; f(1, 2,);
+### s stringbuf => ab
+var b = new StringBuf(); b.add('a'); b.add('b'); b.toString();
+### s if-elseif => c
+var a = 3; if (a == 1) 'a' else if (a == 2) 'b' else 'c';
+### s chained-calls => 3
+'a-b-c'.split('-').length;
+### s op-precedence => 7
+1 + 2 * 3;
+### s bool-ops => true
+true && !false || false;
+### s not-eq => true
+1 != 2;
+### s interval-var => 3
+var a = 1; var b = 4; var c = 0; for (i in a...b) c++; c;
+### s std-parse => 12.5
+Std.parseFloat('12.5');
+### s std-isof => true
+Std.isOfType([1], Array);
+### s new-array => 0
+new Array<Int>().length;
+### s object-with-types => 5
+var o:Dynamic = {}; o.x = 5; o.x;
+### s string-index => 1
+'abc'.indexOf('b');
+### s fn-expr-iife => 4
+(function() { return 4; })();
+### s arrow-iife => 4
+(() -> 4)();
+### s switch-enum-abstract => ok
+switch (haxe.ds.Option.Some('ok')) { case Some(x) if (x == 'no'): 'no'; case Some(x): x; case None: 'none'; }
+### s capture-var => 5
+switch (5) { case var x: x; }
+### s nested-extract => 3
+switch ([[1, 2], [3]]) { case [[a, b], [c]]: c; case _: 0; }
+### s macro-rest => 6
+function f(...r:Int) { var s = 0; for (v in r) s += v; return s; } f(1, 2, 3);
+### s abstract-op-point => ok
+'ok';
+### s ushr-assign => 1
+var a = 8; a >>>= 3; a;
+### s xor-assign => 3
+var a = 1; a ^= 2; a;
+### s mod-assign => 1
+var a = 7; a %= 3; a;
+### s div-assign => 2
+var a = 6; a /= 3; a;
+### s array-literal-types => 3
+var a:Array<Dynamic> = [1, 'a', null]; a.length;
+### s is-null-check => t
+var a = null; a == null ? 't' : 'f';
+### s char-at => b
+'abc'.charAt(1);
+### s for-string => 3
+var c = 0; for (i in 0...'abc'.length) c++; c;
+### s continue-while => 3
+var i = 0; var c = 0; while (i < 6) { i++; if (i % 2 == 0) continue; c++; } c;
+### s untyped-void => 3
+untyped 3;
+### s float-mod => 1.5
+5.5 % 2;
+### s big-int => 2147483647
+2147483647;
+### s color-hex => -65536
+0xFFFF0000;
+### s array-splice => 1,4
+var a = [1, 2, 3, 4]; a.splice(1, 2); a.join(',');
+### s sort-strings => a,b,c
+var a = ['c', 'a', 'b']; a.sort(Reflect.compare); a.join(',');
+### s object-copy => 1
+Reflect.copy({a: 1}).a;
+### s enum-create => 2
+Type.enumParameters(haxe.ds.Option.Some(2))[0];
+### s bytes => 3
+haxe.io.Bytes.ofString('abc').length;
+### s inline-func => 4
+inline function f(a) return a * 2; f(2);
+### s paren-types => 3
+var f:(Int, Int) -> Int = (a, b) -> a + b; f(1, 2);
+### s labelled-regex-replace => bXnXnX
+~/a/g.replace('banana', 'X');
+### s array-of-func-call => 3
+var a = [() -> 3]; a[0]();
+### s return-anon => 1
+function f() return {a: 1}; f().a;
+### s fn-in-map => 6
+var m = ['f' => (x) -> x * 2]; m['f'](3);
+### s assign-chain => 4
+var a = 0; var b = 0; a = b = 4; a;
+### s ternary-assign => 2
+var a = 0; true ? a = 2 : a = 3; a;
+### s while-assign => 3
+var a = [1, 2, 3]; var x; var c = 0; while ((x = a.pop()) != null) c++; c;
+### s complex-guard => ok
+var o = {t: 'a', n: 2}; switch (o) { case {t: 'a', n: n} if (n > 1): 'ok'; default: 'no'; }
+### c static-var => 5
+static var a = 5; static function test() return a;
+### c static-final => 5
+static final A:Int = 5; static function test() return A;
+### c static-inline => 5
+static inline var A:Int = 5; static function test() { return A; }
+### c static-inc => 2
+static var a = 1; static function test() { a++; return a; }
+### c static-self => 7
+static var a = 7; static function test() return CLS.a;
+### c static-fn-call => 9
+static function test() return b(3); static function b(x) return x * 3;
+### c instance => 4
+var a:Int; public function new(a:Int) { this.a = a; } static function test() { return new CLS(4).a; }
+### c instance-method => 8
+var a:Int = 4; public function new() {} public function dbl() return a * 2; static function test() { return new CLS().dbl(); }
+### c prop-get => 10
+var a(get, never):Int; function get_a() return 10; public function new() {} static function test() return new CLS().a;
+### c prop-set => 6
+public var a(default, set):Int = 0; function set_a(v:Int) { return a = v * 2; } public function new() {} static function test() { var o = new CLS(); o.a = 3; return o.a; }
+### c prop-getset => 12
+var _a = 1; public var a(get, set):Int; function get_a() return _a; function set_a(v) { _a = v + 2; return v; } public function new() {} static function test() { var o = new CLS(); o.a = 10; return o.a; }
+### c prop-compound => 15
+var _a = 5; public var a(get, set):Int; function get_a() return _a; function set_a(v) { return _a = v; } public function new() {} static function test() { var o = new CLS(); o.a += 10; return o._a; }
+### c static-prop => 4
+static var a(get, never):Int; static function get_a() return 4; static function test() return a;
+### c static-prop-set => 8
+static var _v = 0; static var a(get, set):Int; static function get_a() return _v; static function set_a(v) return _v = v * 2; static function test() { a = 4; return a; }
+### c default-null => 3
+public var a(default, null):Int = 3; public function new() {} static function test() return new CLS().a;
+### c override-tostring => hi
+public function new() {} public function toString() return 'hi'; static function test() return Std.string(new CLS());
+### c tostring-interp => <hi>
+public function new() {} public function toString() return 'hi'; static function test() { var o = new CLS(); return '<$o>'; }
+### c optional-ctor => 7
+var a:Int; public function new(?a:Int = 7) { this.a = a; } static function test() return new CLS().a;
+### c field-init-order => 3
+var a = 1; var b = 2; var c = 0; public function new() { c = a + b; } static function test() return new CLS().c;
+### c closure-this => 6
+var a = 6; public function new() {} function f() { return () -> a; } static function test() return new CLS().f()();
+### c method-ref => 5
+public function new() {} function f() return 5; static function test() { var g = new CLS().f; return g(); }
+### c static-ref => 5
+static function f() return 5; static function test() { var g = f; return g(); }
+### c array-of-inst => 6
+var a:Int; public function new(a) this.a = a; static function test() { var s = 0; for (o in [new CLS(1), new CLS(2), new CLS(3)]) s += o.a; return s; }
+### c is-class => true
+public function new() {} static function test() return Std.isOfType(new CLS(), CLS);
+### c is-class-op => true
+public function new() {} static function test() return (new CLS() is CLS);
+### c type-getclassname => ok
+public function new() {} static function test() return Type.getClassName(Type.getClass(new CLS())) != null ? 'ok' : 'null';
+### c using-stringtools => true
+using StringTools;
+---
+static function test() return 'hello'.startsWith('he');
+### c using-lambda => 6
+using Lambda;
+---
+static function test() return [1, 2, 3].fold((a, b) -> a + b, 0);
+### c import-alias => 3
+import haxe.ds.StringMap as SM;
+---
+static function test() { var m = new SM(); m.set('a', 3); return m.get('a'); }
+### c import-in => 3
+import haxe.ds.StringMap in SM;
+---
+static function test() { var m = new SM(); m.set('a', 3); return m.get('a'); }
+### c import-static => 3
+import Math.floor;
+---
+static function test() return floor(3.5);
+### c import-static-alias => 3
+import Math.floor as fl;
+---
+static function test() return fl(3.5);
+### c generic-method => 3
+static function id<T>(x:T):T return x; static function test() return id(3);
+### c overloads-default => 13
+static function f(a:Int, b:Int = 10, ?c:String) return a + b; static function test() return f(3);
+### c recursion-static => 8
+static function fib(n:Int):Int { return n < 2 ? n : fib(n - 1) + fib(n - 2); } static function test() return fib(6);
+### c try-in-method => caught
+static function test() { try { throw 'x'; } catch (e:Dynamic) { return 'caught'; } return 'no'; }
+### c throw-through => boo
+static function f() { throw 'boo'; } static function test() { try { f(); } catch (e:String) { return e; } return 'no'; }
+### c rethrow-exception => boo
+static function f() { throw new haxe.Exception('boo'); } static function test() { try { f(); } catch (e:haxe.Exception) { return e.message; } return 'no'; }
+### c static-map => 2
+static var m:Map<String, Int> = ['a' => 1, 'b' => 2]; static function test() return m['b'];
+### c static-array => 3
+static var m:Array<Int> = [1, 2, 3]; static function test() return m.length;
+### c static-dep => 6
+static var a = 3; static var b = a * 2; static function test() return b;
+### c const-expr => 90
+static final BPM:Float = 120; static final STEP:Float = BPM * 0.75; static function test() return STEP;
+### c private-fn => 1
+private static function p() return 1; static function test() return p();
+### c dyn-method => 2
+public dynamic function f() return 1; public function new() {} static function test() { var o = new CLS(); o.f = () -> 2; return o.f(); }
+### c static-dyn-method => 2
+static dynamic function f() return 1; static function test() { f = () -> 2; return f(); }
+### c meta => 1
+@:keep @:nullSafety(Off) static function test() return 1;
+### c doc-comments => 1
+/**
+ * Hello
+ */
+static function test() /* x */ return 1; // end
+### c switch-static-const => two
+static inline final A = 1; static inline final B = 2; static function test() { return switch (2) { case A: 'one'; case B: 'two'; default: 'none'; } }
+### c null-field-set => ok
+var o:Dynamic = null; public function new() {} static function test() { var c = new CLS(); return c.o?.x == null ? 'ok' : 'no'; }
+### c nested-fields => 9
+var o = {a: {b: 4}}; public function new() {} static function test() { var c = new CLS(); c.o.a.b += 5; return c.o.a.b; }
+### c array-field-idx => 7
+var o = [1, 2]; public function new() {} static function test() { var c = new CLS(); c.o[1] += 5; return c.o[1]; }
+### c incr-field => 3
+var x = 1; public function new() {} static function test() { var c = new CLS(); c.x++; ++c.x; return c.x; }
+### c this-incr => 2
+var x = 1; public function new() { this.x++; } static function test() return new CLS().x;
+### c abstract-math => 5
+static function test() { return Std.int(Math.max(5, 3)); }
+### c string-concat-null => anull
+static function test() { var x = null; return 'a' + x; }
+### c trace-ok => 1
+static function test() { trace('hi'); return 1; }
+### c for-return => 3
+static function test() { for (i in 0...10) if (i == 3) return i; return -1; }
+### c while-return => 4
+static function test() { var i = 0; while (true) { i++; if (i == 4) return i; } }
+### c switch-return => b
+static function f(x) { return switch (x) { case 1: 'a'; case 2: 'b'; default: 'c'; }; } static function test() return f(2);
+### c switch-stmt-ret => b
+static function f(x) { switch (x) { case 1: return 'a'; case 2: return 'b'; } return 'c'; } static function test() return f(2);
+### c local-fn-named => 6
+static function test() { function add(a:Int, b:Int):Int { return a + b; } return add(2, 4); }
+### c var-shadows-field => 2
+var a = 1; public function new() {} function f(a) { return a; } static function test() return new CLS().f(2);
+### c this-vs-arg => 5
+var a = 1; public function new() {} function f(a) { this.a = a; return this.a; } static function test() return new CLS().f(5);
+### c static-in-instance => 5
+static var S = 5; public function new() {} function f() return S; static function test() return new CLS().f();
+### c instance-count => 3
+static var count = 0; public function new() { count++; } static function test() { new CLS(); new CLS(); new CLS(); return count; }
+### c static-local => 2
+static function f() { static var n = 0; n++; return n; } static function test() { f(); return f(); }
+### c final-field => 4
+final a:Int; public function new() { a = 4; } static function test() return new CLS().a;
+### c final-field-init => 4
+public final a:Int = 4; public function new() {} static function test() return new CLS().a;
+### c reflect-set => 9
+var a = 1; public function new() {} static function test() { var o = new CLS(); Reflect.setField(o, 'a', 9); return Reflect.field(o, 'a'); }
+### c reflect-prop => 10
+public var a(get, never):Int; function get_a() return 10; public function new() {} static function test() return Reflect.getProperty(new CLS(), 'a');
+### c reflect-call => 7
+public function new() {} public function f(x) return x + 1; static function test() { var o = new CLS(); return Reflect.callMethod(o, Reflect.field(o, 'f'), [6]); }
+### c compare-inst => false
+public function new() {} static function test() return new CLS() == new CLS();
+### c map-inst-key => 1
+public function new() {} static function test() { var o = new CLS(); var m = new haxe.ds.ObjectMap(); m.set(o, 1); return m.get(o); }
+### c sort-by-field => 1,2,3
+static function test() { var a = [{o: 3}, {o: 1}, {o: 2}]; a.sort((x, y) -> x.o - y.o); return a.map(v -> v.o).join(','); }
+### c int-parse-null => null
+static function test() return Std.parseInt('abc');
+### c cond-comp-field => 1
+#if sys static function test() return 1; #else static function test() return 2; #end
+### c typed-func-field => 3
+var f:Int->Int = x -> x + 1; public function new() {} static function test() return new CLS().f(2);
+### c callback-field => 3
+public var cb:Void->Int; public function new() {} static function test() { var o = new CLS(); o.cb = () -> 3; return o.cb(); }
+### c null-callback => null
+public var cb:Void->Int; public function new() {} static function test() { var o = new CLS(); return o.cb?.call() ?? null; }
+### c chain-new => 4
+var a = 4; public function new() {} public function me() return this; static function test() return new CLS().me().me().a;
+### c enum-use => 5
+static function test() { var o = haxe.ds.Option.Some(5); return switch (o) { case Some(v): v; case None: 0; } }
+### c inline-static-fn => 6
+static inline function dbl(x:Int) return x * 2; static function test() return dbl(3);
+### c vararg-static => 3
+static function f(...a:Int) return a.length; static function test() return f(1, 2, 3);
+### c multi-assign-static => 5
+static var a = 0; static var b = 0; static function test() { a = b = 5; return a; }
+### c static-null-coal => 5
+static var a:Null<Int> = null; static function test() { a ??= 5; return a; }
+### c field-null-coal => 5
+var a:Null<Int> = null; public function new() {} static function test() { var o = new CLS(); o.a ??= 5; return o.a; }
+### c float-format => 1.5
+static function test() { var x:Float = 1.5; return '$x'; }
+### c lambda-this-method => 4
+public function new() {} function g(x) return x * 2; function f() return [1, 2].map(v -> g(v)).pop(); static function test() return new CLS().f();
+### c lambda-method-pass => 2,4
+public function new() {} function g(x) return x * 2; function f() return [1, 2].map(g).join(','); static function test() return new CLS().f();
+### c extra-types => 3
+typedef Pt = {x:Int, y:Int};
+---
+static function test() { var p:Pt = {x: 1, y: 2}; return p.x + p.y; }
+### c local-enum => B:4
+enum Kind { A; B(v:Int); }
+---
+static function test() { var k = Kind.B(4); return switch (k) { case Kind.A: 'A'; case Kind.B(v): 'B:' + v; } }
+### c local-enum-short => B:4
+enum Kind2 { A; B(v:Int); }
+---
+static function test() { var k = B(4); return switch (k) { case A: 'A'; case B(v): 'B:' + v; } }
+### c local-enum-eq => true
+enum Kind3 { A; B; }
+---
+static function test() return Kind3.A == Kind3.A && Kind3.A != Kind3.B;
+### c enum-abstract => 2
+enum abstract Diff(Int) { var EASY = 1; var HARD = 2; }
+---
+static function test() return Diff.HARD;
+### c enum-abstract-str => hard
+enum abstract Diff2(String) from String to String { var EASY = 'easy'; var HARD = 'hard'; }
+---
+static function test() { var d:Diff2 = Diff2.HARD; return d; }
+### c enum-abstract-switch => h
+enum abstract Diff3(String) { var EASY = 'easy'; var HARD = 'hard'; }
+---
+static function test() { return switch (Diff3.HARD) { case Diff3.EASY: 'e'; case Diff3.HARD: 'h'; default: '?'; } }
+### c enum-abstract-auto => 1
+enum abstract Diff4(Int) { var EASY; var HARD; }
+---
+static function test() return Diff4.HARD;
+### c enum-abstract-autostr => HARD
+enum abstract Diff5(String) { var EASY; var HARD; }
+---
+static function test() return Diff5.HARD;
+### c second-class => 12
+class Helper { public var v:Int; public function new(v:Int) { this.v = v; } public function twice() return v * 2; }
+---
+static function test() return new Helper(6).twice();
+### c inheritance => dog:woof
+class Animal { public var name:String; public function new(n:String) { name = n; } public function sound() return '?'; public function say() return name + ':' + sound(); }
+class Dog extends Animal { public function new() { super('dog'); } public override function sound() return 'woof'; }
+---
+static function test() return new Dog().say();
+### c super-call => base+child
+class Base1 { public function new() {} public function f() return 'base'; }
+class Child1 extends Base1 { public function new() { super(); } override public function f() { return super.f() + '+child'; } }
+---
+static function test() return new Child1().f();
+### c three-level => abc
+class L1 { public function new() {} public function f() return 'a'; }
+class L2 extends L1 { override function f() return super.f() + 'b'; }
+class L3 extends L2 { override function f() return super.f() + 'c'; }
+---
+static function test() return new L3().f();
+### c inherit-is => true
+class I1 { public function new() {} }
+class I2 extends I1 { public function new() { super(); } }
+---
+static function test() return Std.isOfType(new I2(), I1);
+### c inherit-field => 5
+class F1 { public var a = 5; public function new() {} }
+class F2 extends F1 { public function new() { super(); } public function g() return a; }
+---
+static function test() return new F2().g();
+### c inherit-prop => 11
+class P1 { public var a(get, never):Int; function get_a() return 10; public function new() {} }
+class P2 extends P1 { override function get_a() return super.get_a() + 1; }
+---
+static function test() return new P2().a;
+### c interface => 3
+interface IFoo { public function foo():Int; }
+class Foo1 implements IFoo { public function new() {} public function foo():Int return 3; }
+---
+static function test() { var f:IFoo = new Foo1(); return f.foo(); }
+### c interface-is => true
+interface IBar { function bar():Int; }
+class Bar1 implements IBar { public function new() {} public function bar():Int return 3; }
+---
+static function test() return Std.isOfType(new Bar1(), IBar);
+### c static-other => 5
+class Cfg { public static var speed = 5; }
+---
+static function test() return Cfg.speed;
+### c static-other-set => 8
+class Cfg2 { public static var speed = 5; }
+---
+static function test() { Cfg2.speed += 3; return Cfg2.speed; }
+### c module-func => 4
+function helper(x:Int) return x * 2;
+---
+static function test() return helper(2);
+### c module-var => 4
+var shared = 4;
+---
+static function test() return shared;
+### c module-final => 4
+final SHARED = 4;
+---
+static function test() return SHARED;
+### c static-ext => HI!
+class Ext { public static function shout(s:String) return s.toUpperCase() + '!'; }
+using t.Ext;
+---
+static function test() return 'hi'.shout();
+### c generic-class => 3
+class Box<T> { public var v:T; public function new(v:T) this.v = v; }
+---
+static function test() return new Box<Int>(3).v;
+### c abstract-class => 7
+abstract class Shape { public function new() {} abstract function area():Int; public function dbl() return area() * 2 + 1; }
+class Sq extends Shape { public function new() { super(); } function area():Int return 3; }
+---
+static function test() return new Sq().dbl();
+### c custom-iterator => 6
+class Rng { var i = 0; var n:Int; public function new(n) this.n = n; public function hasNext() return i < n; public function next() return i++; }
+---
+static function test() { var s = 0; for (x in new Rng(4)) s += x; return s; }
+### c custom-iterable => 6
+class Lst { public function new() {} public function iterator() return [1, 2, 3].iterator(); }
+---
+static function test() { var s = 0; for (x in new Lst()) s += x; return s; }
+### c exception-sub => my:boo
+class MyEx extends haxe.Exception { public function new(m:String) { super('my:' + m); } }
+---
+static function test() { try { throw new MyEx('boo'); } catch (e:MyEx) { return e.message; } return 'no'; }
+### c singleton => true
+class Sing { static var _i:Sing; public static function get() { if (_i == null) _i = new Sing(); return _i; } function new() {} }
+---
+static function test() return Sing.get() == Sing.get();
+### c structinit => 3
+@:structInit class Si { public var a:Int; public var b:Int = 2; }
+---
+static function test() { var s:Si = {a: 1}; return s.a + s.b; }
+### c typedef-class => 2
+typedef SMap = haxe.ds.StringMap<Int>;
+---
+static function test() { var m = new SMap(); m.set('a', 2); return m.get('a'); }
+### c enum-params => 4
+enum En { P(a:Int, b:Int); }
+---
+static function test() return switch (En.P(1, 3)) { case P(a, b): a + b; };
+### c enum-api => P,Q
+enum En2 { P; Q; }
+---
+static function test() return Type.getEnumConstructs(En2).join(',');
+### c enum-api-create => Q
+enum En3 { P; Q; }
+---
+static function test() return Std.string(Type.createEnum(En3, 'Q'));
+### c override-tostring-inh => c!
+class Ts { public function new() {} public function toString() return 'c'; }
+class Ts2 extends Ts { public override function toString() return super.toString() + '!'; }
+---
+static function test() return '' + new Ts2();
+### c super-field-set => 9
+class Sf { public var a = 1; public function new() {} }
+class Sf2 extends Sf { public function new() { super(); super.a = 9; } }
+---
+static function test() return new Sf2().a;
+### c static-inherit-access => 4
+class Sa { public static var X = 4; public function new() {} }
+class Sa2 extends Sa { public function new() { super(); } public function f() return Sa.X; }
+---
+static function test() return new Sa2().f();
+### c private-ctor-args => 3
+class Pa { var a:Int; var b:Int; public function new(a:Int, ?b:Int) { this.a = a; this.b = b ?? 2; } public function s() return a + b; }
+---
+static function test() return new Pa(1).s();
+### c clsname-dyn => 6
+class Dn { public function new() {} public function f() return 6; }
+---
+static function test() { var c = Type.resolveClass('t.Dn'); return c == null ? 'null' : Type.createInstance(c, []).f(); }
+### c field-call-own => 3
+var cb:Int->Int; public function new() { cb = x -> x + 1; } public function go() return cb(2); static function test() return new CLS().go();
+### c field-call-this => 3
+var cb:Int->Int; public function new() { cb = x -> x + 1; } public function go() return this.cb(2); static function test() return new CLS().go();
+### c field-call-inherited => 4
+class Fc1 { public var cb:Int->Int = x -> x + 2; public function new() {} }
+class Fc2 extends Fc1 { public function new() { super(); } public function go() return cb(2); }
+---
+static function test() return new Fc2().go();
+### c field-call-inherited-ext => 4
+class Fd1 { public var cb:Int->Int = x -> x + 2; public function new() {} }
+class Fd2 extends Fd1 { public function new() { super(); } }
+---
+static function test() return new Fd2().cb(2);
+### c prop-func => 5
+public var cb(get, never):Int->Int; function get_cb() return x -> x + 3; public function new() {} static function test() return new CLS().cb(2);
+### c static-field-call => 6
+static var cb:Int->Int = x -> x * 3; static function test() return CLS.cb(2);
+### c throw-in-instance => boo
+public function new() {} function f() { throw 'boo'; } static function test() { try { new CLS().f(); } catch (e:Dynamic) return 'boo'; return 'no'; }
+### c throw-in-getter-twice => boo,boo
+public var a(get, never):Int; function get_a():Int { throw 'boo'; } public function new() {} static function test() { var o = new CLS(); var r = []; for (i in 0...2) try { o.a; } catch (e:String) r.push(e); return r.join(','); }
+### c throw-in-ctor => bad
+public function new() { throw 'bad'; } static function test() { try { new CLS(); } catch (e:String) return e; return 'no'; }
+### c throw-deep => deep:1
+static function a(n:Int):Int { if (n == 0) throw 'deep'; return a(n - 1); } static function test() { var x = 1; try { a(5); } catch (e:String) return e + ':' + x; return 'no'; }
+### c throw-still-callable => 7
+static function f(n:Int) { if (n == 0) throw 'z'; return n; } static function test() { try { f(0); } catch (e:Dynamic) {} return f(7); }
+### c throw-inst-still-callable => 7
+public function new() {} function f(n:Int) { if (n == 0) throw 'z'; return n; } static function test() { var o = new CLS(); try { o.f(0); } catch (e:Dynamic) {} return o.f(7); }
+### c throw-callback => cb
+static function test() { try { [1].map(v -> throw 'cb'); } catch (e:String) return e; return 'no'; }
+### c null-error-caught => caught
+static function f() { var x:Dynamic = null; return x.y.z; } static function test() { try { f(); } catch (e:Dynamic) return 'caught'; return 'no'; }
+### c switch-const-capture => 2
+static inline final A = 1; static function test() { return switch (2) { case A: 1; case other: other; } }
+### c switch-const-in-array => ok
+static final A = 1; static final B = 2; static function test() { return switch ([1, 2]) { case [A, B]: 'ok'; case _: 'no'; } }
+### c switch-const-in-obj => ok
+static final A = 1; static function test() { return switch ({k: 1}) { case {k: A}: 'ok'; case _: 'no'; } }
+### c nested-pattern-guard => 6
+static function test() { return switch ({a: [1, {b: 5}]}) { case {a: [x, {b: y}]} if (y > 3): x + y; case _: 0; } }
+### c pattern-or-nested => ok
+static function test() { return switch ([1, 'b']) { case [1, 'a' | 'b']: 'ok'; case _: 'no'; } }
+### c pattern-capture-eq => 1,2
+static function test() { return switch ([1, 2]) { case all = [_, 2]: all.join(','); case _: 'no'; } }
+### c enum-abstract-fns => HARD!
+enum abstract De(String) { var EASY; var HARD; public static function loud(d:String) return d + '!'; public static final ALL = [EASY, HARD]; }
+---
+static function test() return De.loud(De.HARD);
+### c enum-abstract-self => 2
+enum abstract Df(String) { var EASY; var HARD; public static final ALL = [EASY, HARD]; }
+---
+static function test() return Df.ALL.length;
+### c enum-abstract-mix => 5,6,9
+enum abstract Dg(Int) from Int to Int { var A = 5; var B; public var C = 9; }
+---
+static function test() return [Dg.A, Dg.B, Dg.C].join(',');
+### c enum-abstract-old => 1
+@:enum abstract Dh(Int) { var A = 1; }
+---
+static function test() return Dh.A;
+### c reflect-has => true,false
+var a = 1; public function new() {} static function test() { var o = new CLS(); return Reflect.hasField(o, 'a') + ',' + Reflect.hasField(o, 'zz'); }
+### c reflect-fields => a,b
+var a = 1; var b = 2; public function new() {} static function test() { var f = Reflect.fields(new CLS()); f.sort(Reflect.compare); return f.join(','); }
+### c reflect-static => 5
+static var S = 5; static function test() return Reflect.field(CLS, 'S');
+### c reflect-static-set => 6
+static var S = 5; static function test() { Reflect.setField(CLS, 'S', 6); return S; }
+### c reflect-isfunction => true
+public function new() {} public function f() return 1; static function test() return Reflect.isFunction(Reflect.field(new CLS(), 'f'));
+### c type-instfields => a,f
+var a = 1; public function new() {} public function f() return 1; static function test() { var f = Type.getInstanceFields(CLS); f = f.filter(n -> n != 'new'); f.sort(Reflect.compare); return f.join(','); }
+### c type-superclass => true
+class Sc1 { public function new() {} }
+class Sc2 extends Sc1 { public function new() { super(); } }
+---
+static function test() return Std.string(Type.getSuperClass(Sc2)).indexOf('Sc1') != -1;
+### c type-create => 4
+var a:Int; public function new(a:Int) { this.a = a; } static function test() return Type.createInstance(CLS, [4]).a;
+### c type-getclass-new => 4
+var a:Int; public function new(a:Int) { this.a = a; } static function test() return Type.createInstance(Type.getClass(new CLS(1)), [4]).a;
+### c type-enum-ctor => B,1,4
+enum Te { A; B(v:Int); }
+---
+static function test() { var e = Te.B(4); return Type.enumConstructor(e) + ',' + Type.enumIndex(e) + ',' + Type.enumParameters(e)[0]; }
+### c type-enum-eq => true
+enum Tf { A; B(v:Int); }
+---
+static function test() return Type.enumEq(Tf.B(4), Tf.B(4));
+### c type-all-enums => A,C
+enum Tg { A; B(v:Int); C; }
+---
+static function test() return Type.allEnums(Tg).join(',');
+### c enum-methods => B,1
+enum Th { A; B(v:Int); }
+---
+static function test() { var e = Th.B(4); return e.getName() + ',' + e.getIndex(); }
+### c iterator-kv => a1b2
+class Kv { public function new() {} public function keyValueIterator() return ['a' => 1, 'b' => 2].keyValueIterator(); }
+---
+static function test() { var o = []; for (k => v in new Kv()) o.push(k + v); o.sort(Reflect.compare); return o.join(''); }
+### c iterator-comp => 0,1,2
+class Rg { var i = 0; var n:Int; public function new(n) this.n = n; public function hasNext() return i < n; public function next() return i++; }
+---
+static function test() return [for (x in new Rg(3)) x].join(',');
+### c exception-parent => my:boo
+class Ey extends haxe.Exception { public function new(m:String) { super('my:' + m); } }
+---
+static function test() { try { throw new Ey('boo'); } catch (e:haxe.Exception) { return e.message; } return 'no'; }
+### c exception-other => str
+class Ez extends haxe.Exception { public function new(m:String) { super(m); } }
+---
+static function test() { try { throw 'x'; } catch (e:Ez) { return 'ez'; } catch (e:String) { return 'str'; } return 'no'; }
+### c throw-script-obj => 4
+class Oops { public var code = 4; public function new() {} }
+---
+static function f() throw new Oops(); static function test() { try { f(); } catch (e:Oops) { return e.code; } return 0; }
+### c abstract-missing => true
+abstract class Am { public function new() {} abstract public function area():Int; }
+class An extends Am { public function new() { super(); } }
+---
+static function test() { try { new An().area(); } catch (e:Dynamic) return Std.string(e).indexOf('area') != -1; return false; }
+### c module-func-two => 9
+function one(x:Int) return two(x) + 1;
+function two(x:Int):Int { return x * 2; }
+---
+static function test() return one(4);
+### c module-func-state => 3
+var total = 0;
+function bump() { total++; return total; }
+---
+static function test() { bump(); bump(); return bump(); }
+### c module-private => 5
+private final SPEED:Int = 5;
+---
+static function test() return SPEED;
+### c class-semicolon => 1
+class Cs {};
+---
+static function test() return 1;
+### s hex-escape => A
+'\x41';
+### s unicode-brace => true
+'\u{1F600}'.length > 0;
+### s binary2 => 10
+0b1010;
+### s binary-under => 15
+0b0000_1111;
+### s meta-args => 3
+@:foo(1, 'a') var a = 3; a;
+### s sci-neg => 0.0015
+1.5e-3;
+### s spread-obj => 1
+var a = {b: 1}; a.b;
+### s regex-map => A-B
+~/[a-z]/g.map('a-b', r -> r.matched(0).toUpperCase());
+### c static-init-other-class => 1,2
+class Oc { static var A = 1; static var B = 2; public static var ALL = [A, B]; }
+---
+static function test() return Oc.ALL.join(',');
+### c static-init-fn-other => 9
+class Od { static function three() return 3; public static var V = three() * 3; }
+---
+static function test() return Od.V;
+### c case-other-enum => other
+static function test() { return switch (haxe.ds.Option.Some(3)) { case None: 'none'; case other: 'other'; } }
+### c case-other-script-enum => B(4)
+enum Ce { A; B(v:Int); }
+---
+static function test() { return switch (Ce.B(4)) { case Ce.A: 'a'; case other: Std.string(other); } }
+### c enum-tostring => A,B(4)
+enum Cf { A; B(v:Int); }
+---
+static function test() return Std.string(Cf.A) + ',' + Cf.B(4);
+### c pattern-or-enum => ok
+enum Cg { A; B; C; }
+---
+static function test() return switch (Cg.B) { case A | B: 'ok'; case C: 'no'; };
+### c pattern-or-const => ok
+static inline final X = 1; static inline final Y = 2; static function test() return switch (2) { case X | Y: 'ok'; default: 'no'; };
+### c struct-ctor => 7
+@:structInit class St { public var a:Int; public var b:Int; public function new(a:Int, b:Int = 6) { this.a = a; this.b = b; } }
+---
+static function test() { var s:St = {a: 1}; return s.a + s.b; }
+### c exception-catch-msg => my:boo|my:boo
+class Ex1 extends haxe.Exception { public var code = 3; public function new(m:String) { super('my:' + m); } }
+---
+static function test() { var o = []; try { throw new Ex1('boo'); } catch (e) { o.push(e.message); } try { throw new Ex1('boo'); } catch (e:Dynamic) { o.push(Std.string(e)); } return o.join('|'); }
+### c exception-field => 3
+class Ex2 extends haxe.Exception { public var code = 3; public function new(m:String) { super('my:' + m); } }
+---
+static function f() throw new Ex2('a'); static function test() { try { f(); } catch (e:Ex2) { return e.code; } return 0; }
+### c nested-try => in,out
+static function test() { var o = []; try { try { throw 'a'; } catch (e:String) { o.push('in'); throw 'b'; } } catch (e:String) { o.push(e == 'b' ? 'out' : '?'); } return o.join(','); }
+### c try-in-callback => ok
+static function test() { var o = 'no'; [1].map(v -> { try { throw 'x'; } catch (e:Dynamic) { o = 'ok'; } return v; }); return o; }
+### c err-outside-try => null
+static function f() { throw 'z'; } static function test() { try { var a = 1; } catch (e:Dynamic) {} return f(); }
+### c override-prop-func => 2
+class Of1 { public function new() {} public dynamic function go() return 1; }
+---
+static function test() { var o = new Of1(); o.go = () -> 2; return o.go(); }
+### c typedef-static => 3
+typedef Alias = std.Math;
+---
+static function test() return 3;
+### c module-fn-args => 5
+function sum(a:Int, ?b:Int = 2):Int return a + b;
+---
+static function test() return sum(3);
+### c enum-abstract-default-arg => hard
+enum abstract Ed(String) from String to String { var EASY = 'easy'; var HARD = 'hard'; }
+---
+static function f(?d:Ed = Ed.HARD) return d; static function test() return f();
+### c enum-abstract-map-key => 5
+enum abstract Ee(String) to String { var A = 'a'; }
+---
+static function test() { var m:Map<String, Int> = [Ee.A => 5]; return m.get('a'); }
+### c switch-many-lines => 3
+static function test() {
+  var n = 0;
+  for (v in ['a', 'b', 'c'])
+  {
+    switch (v)
+    {
+      case 'a':
+        n += 1;
+      case 'b':
+      case 'c':
+        n += 2;
+    }
+  }
+  return n;
+}
+### s or-in-parens => ok
+switch ('b') { case ('a' | 'b'): 'ok'; case _: 'no'; }
+### s or-in-array-int => ok
+switch ([1, 2]) { case [1, 1 | 2]: 'ok'; case _: 'no'; }
+### s or-in-object => ok
+switch ({k: 'b'}) { case {k: 'a' | 'b'}: 'ok'; case _: 'no'; }
+### s or-in-enum => ok
+switch (haxe.ds.Option.Some(2)) { case Some(1 | 2): 'ok'; case _: 'no'; }
+### s or-arrays => ok
+switch ([1, 2]) { case [2, _] | [1, _]: 'ok'; case _: 'no'; }
+### s bitor-still => 3
+switch (3) { case _: 1 | 2; }
+### s capture-in-enum => 2
+switch (haxe.ds.Option.Some([1, 2])) { case Some([_, b]): b; case _: 0; }
+### c static-without-value => null,3
+static var a:Null<Int>; static function test() { var before = a; a = 3; return before + ',' + a; }
+### c instance-without-value => null,3
+var a:Null<Int>; public function new() {} static function test() { var o = new CLS(); var before = o.a; o.a = 3; return before + ',' + o.a; }

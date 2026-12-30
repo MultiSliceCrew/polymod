@@ -65,7 +65,7 @@ class Interp
    */
   public static final scriptClassDuplicates:Map<String, Array<String>> = new Map<String, Array<String>>();
   private static var _scriptEnumDescriptors:SafeMap<EnumDecl> = new SafeMap<EnumDecl>();
-  private static var _scriptTypedefs:Map<String, Bool> = new Map<String, Bool>();
+  private static var _scriptTypedefs:Map<String, CType> = new Map<String, CType>();
 
   /**
    * Changes when the registry changes.
@@ -143,6 +143,12 @@ class Interp
   var unops:Map<String, Expr->Bool->Dynamic>;
   var depth:Int;
   var inTry:Bool;
+
+  /**
+   * How many `try` blocks of scripts are running now, in any script.
+   * An error is passed on to them instead of being reported where it happens.
+   */
+  public static var tryDepth:Int = 0;
   var declared:Array<{n:String, old:LocalVar}>;
   var returnValue:Dynamic;
 
@@ -299,9 +305,76 @@ class Interp
       }
     }
 
+    var alias:Null<String> = typedefPath(cl);
+    if (alias != null) return cnew(alias, args);
+
     error(EInvalidModule(cl));
 
     return null;
+  }
+
+  /**
+   * The full name of the class behind a `typedef Short = some.long.Name` of a script.
+   */
+  function typedefPath(name:String):Null<String>
+  {
+    var decl:Null<ClassDecl> = getClassDecl();
+    var type:Null<CType> = _scriptTypedefs.get(name);
+    if (type == null && decl != null)
+    {
+      if (decl.pkg != null && decl.pkg.length > 0) type = _scriptTypedefs.get(decl.pkg.join('.') + '.' + name);
+      if (type == null && decl.imports != null && decl.imports.exists(name)) type = _scriptTypedefs.get(decl.imports.get(name).fullPath);
+    }
+
+    return switch (type)
+    {
+      case CTPath(path, _): var target = path.join('.'); target == name ? null : target;
+      default: null;
+    }
+  }
+
+  /**
+   * The scripted class that a type hint names, when objects are made for it with `{field: value}`.
+   */
+  function structClass(type:CType):Null<PolymodStaticClassReference>
+  {
+    var name:String = switch (type)
+    {
+      case CTPath(path, _): path.join('.');
+      default: return null;
+    }
+
+    var decl:Null<ClassDecl> = getClassDecl();
+    var ref = PolymodStaticClassReference.tryBuild(name);
+    if (ref == null && decl != null)
+    {
+      if (decl.pkg != null && decl.pkg.length > 0) ref = PolymodStaticClassReference.tryBuild(decl.pkg.join('.') + '.' + name);
+      if (ref == null && decl.imports != null && decl.imports.exists(name)) ref = PolymodStaticClassReference.tryBuild(decl.imports.get(name).fullPath);
+    }
+    if (ref == null || ref.cls == null || ref.cls.meta == null) return null;
+
+    return ref.cls.meta.exists((m) -> m.name == ':structInit') ? ref : null;
+  }
+
+  function buildStruct(ref:PolymodStaticClassReference, fields:Array<{name:String, e:Expr}>):Dynamic
+  {
+    var values:Map<String, Dynamic> = [];
+    for (field in fields) values.set(field.name, expr(field.e));
+
+    for (field in ref.cls.fields)
+    {
+      if (field.name != 'new') continue;
+      switch (field.kind)
+      {
+        case KFunction(constructor):
+          return ref.instantiate([for (arg in constructor.args) values.exists(arg.name) ? values.get(arg.name) : arg.value == null ? null : expr(arg.value)]);
+        default:
+      }
+    }
+
+    var object:PolymodAbstractScriptClass = ref.instantiate([], false);
+    for (name => value in values) object.fieldWrite(name, value);
+    return object;
   }
 
   private var _nextCallObject:Dynamic = null;
@@ -477,6 +550,26 @@ class Interp
     else if (Std.isOfType(o, PolymodEnum))
     {
       if (hasUsingFallback(o, f)) return tryUsingFallback(o, f, args);
+    }
+    else if (o is Class)
+    {
+      if (args.length > 0 && ScriptReflection.classes.contains(o))
+      {
+        var reflected = ScriptReflection.call(f, args);
+        if (reflected != null) return reflected.value;
+      }
+    }
+    else if (o is PolymodEnum.PolymodEnumValue)
+    {
+      var enumValue:PolymodEnum.PolymodEnumValue = cast o;
+      switch (f)
+      {
+        case "getIndex": return ScriptReflection.indexOf(enumValue);
+        case "getName": return enumValue.value;
+        case "getParameters": return enumValue.args.copy();
+        case "equals": return args[0] is PolymodEnum.PolymodEnumValue && ScriptReflection.equals(enumValue, args[0]);
+        default:
+      }
     }
 
     // Common path (native function on a native object).
@@ -844,7 +937,7 @@ class Interp
       catch (err:Expr.Error)
       {
         this._classDeclOverride = previousClassDecl;
-        if (rethrow) throw err;
+        if (rethrow || tryDepth > 0) throw err;
 
         reportScriptError(err, clsName, fnName);
         // A script error occurred while executing the script function.
@@ -855,7 +948,7 @@ class Interp
       catch (error)
       {
         this._classDeclOverride = previousClassDecl;
-        if (rethrow) throw error;
+        if (rethrow || tryDepth > 0) throw error;
 
         var callStack:String = polymod.util.Util.fetchCallStack();
 
@@ -872,6 +965,14 @@ class Interp
     }
     else
     {
+      // A static variable can hold a function too.
+      if (getScriptClassStaticFieldDecl(clsName, fnName) != null)
+      {
+        var callback:Dynamic = getScriptClassStaticField(clsName, fnName);
+        if (callback == null) return error(ENullObjectReference(fnName));
+        if (Reflect.isFunction(callback)) return Reflect.callMethod(null, callback, args ?? []);
+      }
+
       Polymod.error(
         SCRIPT_RUNTIME_EXCEPTION,
         'Error while calling static function ${clsName}.${fnName}(): EInvalidAccess' + '\n' + 'Static function "${fnName}" does not exist! Define it or call the correct function.',
@@ -2970,23 +3071,28 @@ class Interp
   {
     var old = declared.length;
     var oldTry = inTry;
+    var oldDepth = tryDepth;
     var catchList = catches.copy();
     try
     {
       inTry = true;
+      tryDepth = oldDepth + 1;
       var v:Dynamic = expr(e);
+      tryDepth = oldDepth;
       restore(old);
       inTry = oldTry;
       return v;
     }
     catch (e:Stop)
     {
+      tryDepth = oldDepth;
       if (!isStop(e)) return handleCatch(e, catchList, old, oldTry);
       inTry = oldTry;
       throw e;
     }
     catch (error:Dynamic)
     {
+      tryDepth = oldDepth;
       // This function'll call recurively so that multiple catch functions can still be called.
       return handleCatch(error, catchList, old, oldTry);
     }
@@ -3438,6 +3544,9 @@ class Interp
       case EComprehension(body, isMap):
         // Initialize an array (or map) from a comprehension.
         return expr_EComprehension(body, isMap, t);
+      case EObject(fields):
+        var struct = structClass(t);
+        if (struct != null) return buildStruct(struct, fields);
       default:
         // Whatever.
     }
@@ -3698,14 +3807,18 @@ class Interp
             return true;
           }
           // Resolve the enum value throws an error if it doesn't exist
-          var enumValue = resolve(ident);
+          var enumValue:Dynamic = isTypeName(ident) ? resolve(ident) : null;
 
-          return (isScriptEnumValue && PolymodEnum.enumEq(val, enumValue)) || (Reflect.isEnumValue(enumValue) && Type.enumEq(val, enumValue));
+          if (isTypeName(ident)) return (isScriptEnumValue && PolymodEnum.enumEq(val, enumValue)) || (Reflect.isEnumValue(enumValue) && Type.enumEq(val, enumValue));
         }
 
         var c:Int = ident.fastCodeAt(0);
         if (c >= 'A'.code && c <= 'Z'.code)
         {
+          // A constant, such as a `static final` of the class or one that was imported.
+          var constant:Null<{value:Dynamic}> = switchConstant(ident);
+          if (constant != null) return constant.value == val;
+
           // Wildcard expressions need to start lowercase.
           error(ECustom('Pattern variable "$ident" must be lower-case or with `var` prefix'));
           return false;
@@ -3883,6 +3996,14 @@ class Interp
           }
           return false;
         }
+      case EBinop('|', e1, e2):
+        return evalSwitchCase(val, e1) || evalSwitchCase(val, e2);
+
+      case EBinop('=', e1, e2):
+        // `case name = pattern` gives a name to what matched.
+        if (!evalSwitchCase(val, e2)) return false;
+        return evalSwitchCase(val, e1);
+
       case EBinop(op, e1, e2):
         inSwitchBinop = true;
 
@@ -3928,6 +4049,21 @@ class Interp
           return true;
     }
     return false;
+  }
+
+  function switchConstant(name:String):Null<{value:Dynamic}>
+  {
+    var current:Null<LocalVar> = locals.get(name);
+    if (current != null) return {value: current.r};
+
+    try
+    {
+      return {value: resolve(name)};
+    }
+    catch (e:Dynamic)
+    {
+      return null;
+    }
   }
 
   function evalSwitchBinop(v:Expr):Dynamic
@@ -4017,30 +4153,31 @@ class Interp
       }
       switch (Tools.expr(e))
       {
-        case EIdent(v):
+        case EIdent(v) if (v != 'null' && v != 'true' && v != 'false' && !isTypeName(v)):
           setLocalVar(v, indexVal);
-        case EArrayDecl(entries):
-          var result = evalSwitchObject(e, indexVal, localBounds);
-          if (!result.match)
-            return {match: false}
-
-          // Retrieve the local var bindings from the array val.
-          for (k => v in result.locals ?? [])
-            setLocalVar(k, v.r);
-
-        case EObject(fl):
-          var result = evalSwitchObject(e, indexVal, localBounds);
+        case EArrayDecl(_), EObject(_):
+          var result = evalSwitchObject(e, indexVal);
           if (!result.match)
             return {match: false};
 
-          // Retrieve the local var bindings from the object val.
           for (k => v in result.locals ?? [])
             setLocalVar(k, v.r);
 
-        default:
+        case EConst(_):
           if (indexVal != expr(e))
           {
             return {match: false};
+          }
+
+        default:
+          // Anything else can be a pattern of its own, such as `Some(x)`, `1 | 2` or a constant.
+          var before:Int = declared.length;
+          if (!evalSwitchCase(indexVal, e)) return {match: false};
+
+          for (j in before...declared.length)
+          {
+            var name:String = declared[j].n;
+            setLocalVar(name, locals.get(name)?.r);
           }
       }
     }
@@ -4175,6 +4312,12 @@ class Interp
   function makeIterator(v:Dynamic):Iterator<Dynamic>
   {
     if (v == null) error(EInvalidIterator(v));
+    if (v is PolymodScriptClass)
+    {
+      var script:PolymodScriptClass = cast v;
+      if (script.hasScriptFunction('iterator')) v = script.callFunction('iterator');
+      if (v is PolymodScriptClass) return scriptIterator(cast v);
+    }
     if (v.iterator != null)
     {
       try
@@ -4206,8 +4349,28 @@ class Interp
     return v;
   }
 
+  /**
+   * An iterator that calls the `hasNext` and `next` of a class made in a script.
+   */
+  function scriptIterator(script:PolymodScriptClass):Iterator<Dynamic>
+  {
+    if (!script.hasScriptFunction('hasNext') || !script.hasScriptFunction('next')) error(EInvalidIterator(Std.string(script)));
+    return {
+      hasNext: () -> script.callFunction('hasNext') == true,
+      next: () -> script.callFunction('next')
+    };
+  }
+
   function makeKeyValueIterator(v:Dynamic):KeyValueIterator<Dynamic, Dynamic>
   {
+    if (v is PolymodScriptClass)
+    {
+      var script:PolymodScriptClass = cast v;
+      if (script.hasScriptFunction('keyValueIterator')) v = script.callFunction('keyValueIterator');
+      if (v is PolymodScriptClass) return cast scriptIterator(cast v);
+      if (v != null && v.hasNext != null && v.next != null) return v;
+    }
+
     #if js
     // don't use try/catch (very slow)
     if (v is Array) return (v : Array<Dynamic>).keyValueIterator();
@@ -5590,9 +5753,9 @@ class Interp
         case DTypedef(t):
           if (isImportFile) continue;
           var prefix:String = (pkg != null && pkg.length > 0) ? pkg.join('.') + '.' : '';
-          _scriptTypedefs.set(prefix + t.name, true);
+          _scriptTypedefs.set(prefix + t.name, t.t);
           var moduleName:String = new haxe.io.Path(origin).file;
-          if (moduleName != t.name) _scriptTypedefs.set(prefix + moduleName + '.' + t.name, true);
+          if (moduleName != t.name) _scriptTypedefs.set(prefix + moduleName + '.' + t.name, t.t);
       }
     }
   }
@@ -6846,7 +7009,16 @@ class Interp
                     else
                     {
                       _propTrack.set(getName, true);
-                      var result = callScriptClassStaticFunction(clsName, getterFunc, []);
+                      var result:Dynamic = null;
+                      try
+                      {
+                        result = callScriptClassStaticFunction(clsName, getterFunc, []);
+                      }
+                      catch (e:Dynamic)
+                      {
+                        _propTrack.remove(getName);
+                        throw e;
+                      }
                       _propTrack.remove(getName);
                       return result;
                     }
@@ -6871,13 +7043,26 @@ class Interp
           }
           else if (v.expr != null)
           {
-            var result = this.exprWithType(v.expr, v.type);
+            // The value is written in that class, so its names are those of that class, whoever asks for it first.
+            var previousClassDecl = _classDeclOverride;
+            this._classDeclOverride = _scriptClassDescriptors.get(clsName) ?? previousClassDecl;
+            var result:Dynamic = null;
+            try
+            {
+              result = this.exprWithType(v.expr, v.type);
+            }
+            catch (e:Dynamic)
+            {
+              this._classDeclOverride = previousClassDecl;
+              throw e;
+            }
+            this._classDeclOverride = previousClassDecl;
             this.variables.set(prefixedName, result);
             return result;
           }
           else
           {
-            error(ECustom('Could not resolve field declaration for ${prefixedName}'));
+            // A variable without a value is null until it gets one.
             return null;
           }
 
@@ -6937,7 +7122,16 @@ class Interp
                     if (!_propTrack.exists(setName))
                     {
                       _propTrack.set(setName, true);
-                      var out = callScriptClassStaticFunction(clsName, setterFunc, [value]);
+                      var out:Dynamic = null;
+                      try
+                      {
+                        out = callScriptClassStaticFunction(clsName, setterFunc, [value]);
+                      }
+                      catch (e:Dynamic)
+                      {
+                        _propTrack.remove(setName);
+                        throw e;
+                      }
                       _propTrack.remove(setName);
                       return (out == null) ? value : out;
                     }

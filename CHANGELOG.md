@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- `enum abstract` in script classes: `enum abstract Difficulty(String) { var EASY; var HARD = 'hard'; }`, with values that count up or take their name when they are left out, and static functions.
+- `abstract class` and `abstract function`. A function that nobody wrote says which class has to have it.
+- Functions and variables outside of a class, which every class of the file can use by their name.
+- `@:structInit` classes: `var config:Config = {speed: 2};`.
+- A class of a script with `iterator`, `keyValueIterator`, or `hasNext` and `next` works in `for` loops and comprehensions.
+- `Reflect` and `Type` know classes, objects, enums and enum values made in scripts. `ScriptReflection.classes` adds the version of them that a game gives to scripts.
+- `getName`, `getIndex`, `getParameters` and `equals` on enum values made in scripts.
+- `switch` patterns: constants (`case MAX_LIVES:`), `|` inside of brackets (`case [1, 'a' | 'b']:`), names for a whole pattern (`case all = [_, 2]:`), and arrays and objects inside of each other.
+- `typedef Short = some.long.Name;` can be used with `new`, with or without the `;` at the end.
+- `0b1010`, `'\x41'` and `'\u{1F600}'`, a comma after the last argument of a call, and metadata and `\u` in plain scripts.
+- `tests/fixtures/hscript/language.txt` has more than 350 small cases for what scripts can use of Haxe. A new one is two lines.
 - A mod can be a project with a `mod.json`: `id`, `name`, `version`, `authors`, `game`, `dependencies`, `permissions`, `settings`, `conditions`, `registries` and `redirects` in one file (`polymod.mods.ModManifest`). It is checked when the mod loads, with messages that name the field and suggest the right word ("did you mean"), and `ModManifest.schema()` writes a JSON schema for code editors. Mods with `_polymod_meta.json` work as before.
 - `polymod.mods.ModProject` reads the folders of these mods: `assets/`, `patches/merge|append|replace/`, `addons/<mod>/`, `variants/<name>/` and `icon.png`. The work folders `art/`, `docs/`, `source/` and `tests/` are never read by the game. `pathOf` and `sourceOf` convert between a file of the project and its path in the game.
 - `polymod.mods.ModLayer`, `ModLayerSource` and `polymod.fs.LayeredFileSystem` show the files of a mod at other paths without copying them, for games that accept mods made for another engine or an older version. Several layers can be used at once, and the first one that has a path wins.
@@ -61,6 +72,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `polymod.mods.ModStrings` loads mod translations from `_locale`, `locale` or `languages` folders (`.json`, nested keys allowed, or `key = value` text), merged in load order with a language fallback chain (`pt-BR` to `pt` to `en`), `{name}` placeholders, `missing`, `languages` and `ownerOf`.
 - `polymod.mods.ModBackup` backs up a mod folder to a zip in `mods/_backups`, keeps the newest `keep` copies, and restores safely through a temporary folder, skipping unsafe paths.
 ## Fixed
+- An error inside of a function was reported where it happened and the function was turned off, even when the script that called it had a `try`. It arrives at the `catch` now, and the function can be called again.
+- A variable that holds a function can be called on another object (`button.onPress()`) and on a class (`Events.onStart()`). It said that the function doesn't exist.
+- The value of a static variable was read with the names of the class that asked for it first, so `static var ALL = [EASY, HARD]` failed from another class.
+- Reading a static variable without a value is `null` instead of an error.
+- A syntax error in the middle of a `case` made the next scripts be read wrong.
+- `catch (e:MyException)` with a class of the script that extends `haxe.Exception`.
+- `Std.string` of an enum value made in a script gives `B(4)` instead of `PolymodEnumValue(Kind.B(4))`, like in Haxe.
+- The check of scripts before they run (`scriptsPreheat`) reported the names of `switch` patterns as errors.
+- On JavaScript, every mod without a file in `_merge` or `_append` gave a warning.
 - `ScriptLinter` stopped at scripts with `@:privateAccess` or another metadata without values.
 - From FunkinCrew/polymod: script classes and interfaces that extend each other in a circle are reported and left out instead of hanging the game, a file that can not be merged or appended is skipped with a message, an error in one script no longer leaves the loading of the others waiting, static variables that were never read are not started by a reload, and `init` and `scriptInit` of classes that never were scripted call the function of the class.
 - Scripts that were read from the disk cache ran about 9% slower than the same scripts just parsed, because their objects were made one field at a time. They are now made like the ones of the parser.

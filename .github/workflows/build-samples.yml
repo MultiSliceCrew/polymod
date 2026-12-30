@@ -16,6 +16,13 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
         target: [cpp, html5, hl]
+        # macOS runners are few, and a job that never gets one fails the whole run.
+        # What these targets build is the same on every system.
+        exclude:
+          - os: macos-latest
+            target: html5
+          - os: macos-latest
+            target: hl
       fail-fast: false
 
     runs-on: ${{ matrix.os }}

@@ -214,8 +214,6 @@ class PolymodEnumValue
 
   public function toString():String
   {
-    var result:String = '${parentEnum._e.name}.${value}';
-    if (args.length > 0) result += '(${args.join(',')})';
-    return 'PolymodEnumValue($result)';
+    return args.length > 0 ? '$value(${args.join(',')})' : value;
   }
 }

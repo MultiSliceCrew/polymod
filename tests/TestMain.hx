@@ -42,6 +42,9 @@ class TestMain
     run("mod permissions", testPermissions);
     run("mod conflicts", testConflicts);
     run("script linter", testLinter);
+    #if !js
+    run("script language", testLanguage);
+    #end
     #if sys
     run("parse cache on disk", testDiskParseCache);
     run("letter case on disk", testLetterCase);
@@ -1207,6 +1210,24 @@ class TestMain
   static function execute(code:String):Dynamic
   {
     return new Script(code).execute().script_result;
+  }
+
+  static function testLanguage():Void
+  {
+    var previous = Polymod.onError;
+    Polymod.onError = (_) -> {};
+    var failures:Array<String> = [];
+    try
+    {
+      failures = TestLanguage.run(readFixture("language.txt"));
+    }
+    catch (e:Dynamic)
+    {
+      Polymod.onError = previous;
+      throw e;
+    }
+    Polymod.onError = previous;
+    assertEquals("", failures.join("; "));
   }
 
   static function executeFixture(name:String):Dynamic

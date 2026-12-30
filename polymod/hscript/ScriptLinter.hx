@@ -172,7 +172,8 @@ class ScriptLinter
           {
             final name:String = alias ?? path[path.length - 1];
             known.set(name, true);
-            imports.set(name, {line: 0, used: false});
+            // The functions and variables of the file itself are imported from the class that holds them.
+            imports.set(name, {line: 0, used: path.length > 1 && StringTools.endsWith(path[path.length - 2], '_Fields_')});
           }
           else
             checkUnknown = false;
@@ -450,6 +451,11 @@ class ScriptLinter
       case EBinop('=>', left, right):
         walk(left);
         declarePattern(right);
+      case EBinop('=', name, right):
+        declarePattern(name);
+        declarePattern(right);
+      case EParent(inner):
+        declarePattern(inner);
       case EBinop('|', left, right):
         declarePattern(left);
         declarePattern(right);

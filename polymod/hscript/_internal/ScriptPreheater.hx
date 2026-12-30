@@ -226,11 +226,46 @@ class ScriptPreheater
           scope.set(catcher.name, true);
           preheatWalk(catcher.e, owner, ownerName, isStatic, scope, assigned, issues, stats);
         }
+      case ESwitch(subject, cases, fallback):
+        preheatWalk(subject, owner, ownerName, isStatic, locals, assigned, issues, stats);
+        for (entry in cases)
+        {
+          var scope = preheatCopyLocals(locals);
+          for (value in entry.values) preheatPattern(value, scope);
+          if (entry.guard != null) preheatWalk(entry.guard, owner, ownerName, isStatic, scope, assigned, issues, stats);
+          if (entry.expr != null) preheatWalk(entry.expr, owner, ownerName, isStatic, scope, assigned, issues, stats);
+        }
+        if (fallback != null) preheatWalk(fallback, owner, ownerName, isStatic, locals, assigned, issues, stats);
       case EArray(target, index):
         preheatWalk(target, owner, ownerName, isStatic, locals, assigned, issues, stats, true);
         preheatWalk(index, owner, ownerName, isStatic, locals, assigned, issues, stats);
       default:
         Tools.iter(expr, child -> preheatWalk(child, owner, ownerName, isStatic, locals, assigned, issues, stats));
+    }
+  }
+
+  /**
+   * Adds the names that a pattern of a `switch` gives to what it matches.
+   * The other names in it depend on the value, like the constructors of an enum, so they are not checked.
+   */
+  static function preheatPattern(pattern:Expr, scope:Map<String, Bool>):Void
+  {
+    switch (Tools.expr(pattern))
+    {
+      case EIdent(name) | EVar(name, _, _) | EFinal(name, _, _):
+        scope.set(name, true);
+      case EParent(inner) | EMeta(_, _, inner):
+        preheatPattern(inner, scope);
+      case EArrayDecl(items) | ECall(_, items):
+        for (item in items) preheatPattern(item, scope);
+      case EObject(fields):
+        for (field in fields) preheatPattern(field.e, scope);
+      case EBinop('=>', _, right):
+        preheatPattern(right, scope);
+      case EBinop('=' | '|', left, right):
+        preheatPattern(left, scope);
+        preheatPattern(right, scope);
+      default:
     }
   }
 

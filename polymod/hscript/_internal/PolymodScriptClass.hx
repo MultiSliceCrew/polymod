@@ -1448,6 +1448,12 @@ class PolymodScriptClass
       }
       catch (err:Expr.Error)
       {
+        if (Interp.tryDepth > 0)
+        {
+          forgetAccessor(fnName);
+          throw err;
+        }
+
         reportError(err, fullyQualifiedName, fnName);
         // A script error occurred while executing the script function.
         // Purge the function from the cache so it is not called again, unless a permission stopped it.
@@ -1455,6 +1461,12 @@ class PolymodScriptClass
       }
       catch (error)
       {
+        if (Interp.tryDepth > 0)
+        {
+          forgetAccessor(fnName);
+          throw error;
+        }
+
         var callStack:String = polymod.util.Util.fetchCallStack();
 
         polymod.hscript.ScriptErrors.add(fullyQualifiedName, fnName, null, Std.string(error));
@@ -1486,6 +1498,15 @@ class PolymodScriptClass
         _super = _super.superClass;
       }
 
+      // A variable or a property can hold a function too, such as a callback.
+      if (hasScriptVar(fnName))
+      {
+        var self:PolymodAbstractScriptClass = this;
+        var callback:Dynamic = self.fieldRead(fnName);
+        if (callback == null) return _interp.error(ENullObjectReference(fnName));
+        if (Reflect.isFunction(callback)) return Reflect.callMethod(null, callback, args ?? []);
+      }
+
       var fn = findSuperFunction(fnName);
       if (fn == null)
       {
@@ -1509,6 +1530,37 @@ class PolymodScriptClass
 
       // OVERRIDE CHANGE: Make sure to call the `scriptCallSuper` function instead of using Reflect to prevent recursion.
       return this._interp.fcall_super(this.superClass, fnName, fixedArgs);
+    }
+  }
+
+  /**
+   * Checks if this class, or a scripted class that it extends, has a variable or property with the given name.
+   */
+  public function hasScriptVar(name:String):Bool
+  {
+    var at:Dynamic = this;
+    while (at is PolymodScriptClass)
+    {
+      var script:PolymodScriptClass = cast at;
+      if (script.findVar(name) != null) return true;
+      at = script.superClass;
+    }
+    return false;
+  }
+
+  /**
+   * An accessor that stopped with an error isn't running anymore, so its property works again.
+   */
+  function forgetAccessor(fnName:String):Void
+  {
+    if (!StringTools.startsWith(fnName, 'get_') && !StringTools.startsWith(fnName, 'set_')) return;
+
+    var at:Dynamic = getMostTopASC();
+    while (at is PolymodScriptClass)
+    {
+      var script:PolymodScriptClass = cast at;
+      script._interp._propTrack.remove(fnName);
+      at = script.superClass;
     }
   }
 
@@ -1897,6 +1949,7 @@ class PolymodScriptClass
         return spr.callFunction('toString', []);
       }
     }
+    else if (Std.isOfType(superClass, haxe.Exception)) return Std.string(superClass);
 
     return 'PolymodScriptClass<$fullyQualifiedName>';
   }

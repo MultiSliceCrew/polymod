@@ -239,6 +239,10 @@ class Parser
 
   function initParser(origin, pos)
   {
+    // A syntax error can leave the last script in the middle of something.
+    inSwitchCase = false;
+    bracketDepth = 0;
+    caseDepth = 0;
     // line=1 - don't reset line : it might be set manually
     preprocStack = [];
     preprocessing = false;
@@ -863,6 +867,13 @@ class Parser
   }
 
   var inSwitchCase:Bool = false;
+
+  /**
+   * How many brackets are open, and how many were at the `case` that is being read.
+   * A `|` inside of brackets belongs to the pattern there, not to the list of the `case`.
+   */
+  var bracketDepth:Int = 0;
+  var caseDepth:Int = 0;
   function parseStructure(id)
   {
     #if hscriptPos
@@ -1101,6 +1112,7 @@ class Parser
           {
             case TId("case"):
               inSwitchCase = true;
+              caseDepth = bracketDepth;
               var c = {values: [], guard: null, expr: null};
               cases.push(c);
               while (true)
@@ -1441,6 +1453,20 @@ class Parser
     }
   }
 
+  /**
+   * A function without a body, which the classes that extend this one have to write.
+   */
+  function parseAbstractFunction(owner:String, name:String)
+  {
+    skipTypeParams();
+    ensure(TPOpen);
+    var args = parseFunctionArgs();
+    var ret = maybe(TDoubleDot) ? parseType() : null;
+    ensure(TSemicolon);
+    var message = 'The function "$name" of the abstract class "$owner" has to be written in the class that extends it';
+    return {args: args, ret: ret, body: mk(EThrow(mk(EConst(CString(message)))))};
+  }
+
   function parseFunctionDecl()
   {
     skipTypeParams();
@@ -1699,6 +1725,7 @@ class Parser
       switch (tk)
       {
         case TComma:
+          if (maybe(etk)) break;
         default:
           if (tk == etk) break;
           unexpected(tk);
@@ -1715,6 +1742,7 @@ class Parser
     initParser(origin, position);
     input = content;
     readPos = 0;
+    moduleFields = [];
     allowTypes = true;
     allowMetadata = true;
     allowJSON = true;
@@ -1723,9 +1751,12 @@ class Parser
     {
       var tk = token();
       if (tk == TEof) break;
+      if (tk == TSemicolon) continue;
       push(tk);
-      decls.push(parseModuleDecl());
+      var decl = parseModuleDecl();
+      if (decl != null) decls.push(decl);
     }
+    addModuleFields(decls);
 
     #if hscript_typer
     PolymodTyperEx.allModules.push(
@@ -1763,11 +1794,140 @@ class Parser
     return {};
   }
 
+  /**
+   * Functions and variables written outside of a class, which every class of the module can use by their name.
+   * They become static fields of a class that is added to the module, and are imported from it.
+   */
+  var moduleFields:Array<FieldDecl> = [];
+
+  function addModuleFields(decls:Array<ModuleDecl>):Void
+  {
+    if (moduleFields.length == 0) return;
+
+    var pkg:Array<String> = [];
+    var owner:String = 'Module';
+    var start:Int = 0;
+    for (i in 0...decls.length)
+    {
+      switch (decls[i])
+      {
+        case DPackage(path):
+          pkg = path;
+          start = i + 1;
+        case DClass(c):
+          if (owner == 'Module') owner = c.name;
+        default:
+      }
+    }
+
+    var name:String = '${owner}_Fields_';
+    for (field in moduleFields)
+      decls.insert(start, DImport(pkg.concat([name, field.name]), false, null));
+
+    decls.push(DClass(makeClass(name, [], moduleFields)));
+    moduleFields = [];
+  }
+
+  function makeClass(name:String, meta:Metadata, fields:Array<FieldDecl>):ClassDecl
+  {
+    return {
+      name: name,
+      meta: meta,
+      params: {},
+      extend: null,
+      implement: [],
+      fields: fields,
+      isPrivate: false,
+      isExtern: false,
+      isFinal: true,
+
+      pkg: [],
+      imports: [],
+      importsToValidate: [],
+      usings: [],
+      usingsToValidate: [],
+      staticFields: [],
+    };
+  }
+
+  /**
+   * An `enum abstract` is a class with one static field for each value.
+   * Scripts don't check types, so its values are the plain numbers and texts behind them.
+   */
+  function parseEnumAbstract(meta:Metadata):ModuleDecl
+  {
+    var name = getIdent();
+    checkName(name, 'enum abstract', true);
+    parseParams();
+
+    var isText:Bool = false;
+    if (maybe(TPOpen))
+    {
+      isText = switch (parseType())
+      {
+        case CTPath(['String'], _): true;
+        default: false;
+      }
+      ensure(TPClose);
+    }
+
+    while (maybe(TId('from')) || maybe(TId('to')))
+    {
+      parseType();
+      maybe(TComma);
+    }
+
+    checkRequireMeta(meta, name, 'Enum abstract');
+
+    var fields:Array<FieldDecl> = [];
+    var next:Null<Int> = 0;
+    ensure(TBrOpen);
+    while (!maybe(TBrClose))
+    {
+      var field = parseField();
+      for (other in fields)
+      {
+        if (other.name == field.name) error(ECustom('Duplicate field name "${field.name}" in enum abstract "$name"'), currentPos, currentPos);
+      }
+
+      var isStatic:Bool = field.access.contains(AStatic);
+      switch (field.kind)
+      {
+        case KVar(v) if (!isStatic):
+          if (v.expr == null)
+          {
+            if (!isText && next == null) error(ECustom('The value "${field.name}" of the enum abstract "$name" needs a value'), currentPos, currentPos);
+            v.expr = mk(EConst(isText ? CString(field.name) : CInt(next)));
+            if (next != null) next++;
+          }
+          else
+          {
+            next = switch (Tools.expr(v.expr))
+            {
+              case EConst(CInt(value)): value + 1;
+              default: null;
+            }
+          }
+          v.isfinal = true;
+          field.access.remove(APrivate);
+          if (!field.access.contains(APublic)) field.access.push(APublic);
+          field.access.push(AStatic);
+        case KFunction(_) if (!isStatic):
+          error(ECustom('The function "${field.name}" of the enum abstract "$name" has to be static in a script'), currentPos, currentPos);
+        default:
+      }
+      fields.push(field);
+    }
+
+    return DClass(makeClass(name, meta, fields));
+  }
+
   function parseModuleDecl():Null<ModuleDecl>
   {
     var meta = parseMetadata();
     var ident = getIdent();
     var isPrivate = false, isExtern = false, isFinal = false;
+    var isInline = false, isPublic = false;
 
     while (true)
     {
@@ -1782,10 +1942,56 @@ class Parser
         case "final":
           if (isFinal) error(EDuplicateAccessModifier("final"), currentPos, currentPos);
           isFinal = true;
+        case "inline":
+          isInline = true;
+        case "public":
+          isPublic = true;
         default:
           break;
       }
       ident = getIdent();
+    }
+
+    var isModifierOnly = ["class", "interface", "abstract", "typedef", "enum", "package", "import", "using"].contains(ident);
+    if (ident == "function" || ident == "var" || (isFinal && !isModifierOnly))
+    {
+      // A function or a variable of the module.
+      push(TId(ident));
+      if (isFinal && ident != "function") push(TId("final"));
+      var field = parseField();
+      field.meta = meta.concat(field.meta ?? []);
+      field.access.remove(APrivate);
+      if (!field.access.contains(APublic)) field.access.push(APublic);
+      field.access.push(AStatic);
+      if (isInline) field.access.push(AInline);
+      for (other in moduleFields)
+      {
+        if (other.name == field.name) error(ECustom('Duplicate field name "${field.name}" in this file'), currentPos, currentPos);
+      }
+      moduleFields.push(field);
+      return null;
+    }
+    else if (isInline || isPublic)
+    {
+      unexpected(TId(isInline ? "inline" : "public"));
+    }
+
+    var isAbstract = false;
+    if (ident == "abstract")
+    {
+      if (maybe(TId("class")))
+      {
+        isAbstract = true;
+        ident = "class";
+      }
+      else if (meta.exists((m) -> m.name == ':enum'))
+      {
+        return parseEnumAbstract(meta);
+      }
+      else
+      {
+        error(ECustom('Scripts can not define an "abstract". Use a class, or an "enum abstract" for a list of values'), currentPos, currentPos);
+      }
     }
 
     for (m in meta)
@@ -1909,7 +2115,7 @@ class Parser
         ensure(TBrOpen);
         while (!maybe(TBrClose))
         {
-         var field = parseField();
+         var field = parseField(isAbstract ? name : null);
          for (fld in fields)
          {
            if (fld.name == field.name)
@@ -1970,6 +2176,8 @@ class Parser
           usingsToValidate: [],
         });
       case "enum":
+        if (maybe(TId("abstract"))) return parseEnumAbstract(meta);
+
         var name = getIdent();
         checkName(name, ident, true);
 
@@ -2082,13 +2290,19 @@ class Parser
     }
   }
 
-  function parseField():Null<FieldDecl>
+  function parseField(?abstractOwner:String):Null<FieldDecl>
   {
     var meta = parseMetadata();
     var access = [];
+    var isAbstract = false;
     while (true)
     {
       var id = getIdent();
+      if (id == "abstract" && abstractOwner != null && !isAbstract)
+      {
+        isAbstract = true;
+        continue;
+      }
       var mod = stringToModifier(id);
       if (mod != null)
       {
@@ -2134,7 +2348,7 @@ class Parser
           if (access.contains(AStatic) && name == "new")
             error(ECustom("Invalid modifier: static on constructor"), currentPos, currentPos);
 
-          var inf = parseFunctionDecl();
+          var inf = isAbstract ? parseAbstractFunction(abstractOwner, name) : parseFunctionDecl();
           maybe(TSemicolon);
 
             checkRequireMeta(meta, name, 'Function');
@@ -2503,31 +2717,24 @@ class Parser
             if (allowJSON) b.addChar(c)
             else
               invalidChar(c);
+          case "0".code:
+            b.addChar(0);
+          case "x".code:
+            b.addChar(readHexDigits(2));
           case "u".code:
-            if (!allowJSON) invalidChar(c);
-            var k:Int = 0;
-            for (i in 0...4)
+            var first:Int = readChar();
+            if (first == '{'.code)
             {
-              k <<= 4;
+              var k:Int = 0;
               var char:Int = readChar();
-              switch (char)
+              while (char != '}'.code)
               {
-                case 48, 49, 50, 51, 52, 53, 54, 55, 56, 57: // 0-9
-                  k += char - 48;
-                case 65, 66, 67, 68, 69, 70: // A-F
-                  k += char - 55;
-                case 97, 98, 99, 100, 101, 102: // a-f
-                  k += char - 87;
-                default:
-                  if (StringTools.isEof(char))
-                  {
-                    line = old;
-                    error(EUnterminatedString, p1, p1);
-                  }
-                  invalidChar(char);
+                k = (k << 4) + hexDigit(char);
+                char = readChar();
               }
+              b.addChar(k);
             }
-            b.addChar(k);
+            else b.addChar((hexDigit(first) << 12) + readHexDigits(3));
           default:
             invalidChar(c);
         }
@@ -2559,6 +2766,23 @@ class Parser
       }
     }
     return CString(b.toString(), interps);
+  }
+
+  function readHexDigits(count:Int):Int
+  {
+    var value:Int = 0;
+    for (i in 0...count) value = (value << 4) + hexDigit(readChar());
+    return value;
+  }
+
+  function hexDigit(char:Int):Int
+  {
+    if (char >= '0'.code && char <= '9'.code) return char - '0'.code;
+    if (char >= 'A'.code && char <= 'F'.code) return char - 'A'.code + 10;
+    if (char >= 'a'.code && char <= 'f'.code) return char - 'a'.code + 10;
+    if (StringTools.isEof(char)) error(EUnterminatedString, currentPos, currentPos);
+    invalidChar(char);
+    return 0;
   }
 
   function readRegex():Token
@@ -2911,6 +3135,21 @@ class Parser
                   invalidChar(char);
                 }
                 exp = 1.;
+              case "b".code if (n == 0 && exp == 0):
+                var n = 0;
+                while (true)
+                {
+                  char = readChar();
+                  switch (char)
+                  {
+                    case '0'.code, '1'.code:
+                      n = (n << 1) + char - '0'.code;
+                    case '_'.code:
+                    default:
+                      this.char = char;
+                      return TConst(CInt(n));
+                  }
+                }
               case "x".code:
                 if (n > 0 || exp > 0) invalidChar(char);
                 // read hexa
@@ -2946,8 +3185,10 @@ class Parser
         case ";".code:
           return TSemicolon;
         case "(".code:
+          bracketDepth++;
           return TPOpen;
         case ")".code:
+          bracketDepth--;
           return TPClose;
         case ",".code:
           return TComma;
@@ -2980,12 +3221,16 @@ class Parser
               return TDot;
           }
         case "{".code:
+          bracketDepth++;
           return TBrOpen;
         case "}".code:
+          bracketDepth--;
           return TBrClose;
         case "[".code:
+          bracketDepth++;
           return TBkOpen;
         case "]".code:
+          bracketDepth--;
           return TBkClose;
         case "'".code, '"'.code:
           return TConst(readString(char));
@@ -3059,7 +3304,7 @@ class Parser
               if (!ops[char])
               {
                 this.char = char;
-                if (inSwitchCase && op == '|') return TComma; // In switch case handle | as a ,
+                if (inSwitchCase && op == '|' && bracketDepth == caseDepth) return TComma; // In switch case handle | as a ,
                 return TOp(op);
               }
               var pop = op;

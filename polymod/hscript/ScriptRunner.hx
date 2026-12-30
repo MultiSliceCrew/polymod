@@ -109,6 +109,8 @@ class Script
     {
       parser = buildParser();
       parser.allowTypes = true;
+      parser.allowMetadata = true;
+      parser.allowJSON = true;
     }
     program = parser.parseString(script, origin);
     interp = buildInterp();
