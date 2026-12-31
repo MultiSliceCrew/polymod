@@ -33,6 +33,14 @@ class BasicStage extends Stage {
     return 40 + amount;
   }
 
+  public static function describe(kind:String, id:String, params:Dynamic, ?extra:Int):String {
+    return kind + ":" + id + ":" + params + ":" + extra;
+  }
+
+  public function report(first:Int, second:Dynamic):String {
+    return first + ":" + second;
+  }
+
   static var staticValue:Int = 10;
   var scriptValue:Int = 5;
 }

@@ -259,18 +259,7 @@ class Polymod
 
     if (params.errorCallback != null) onError = params.errorCallback;
 
-    var modRoot = params.modRoot;
-    if (modRoot == null)
-    {
-      if (params.fileSystemParams.modRoot != null)
-      {
-        modRoot = params.fileSystemParams.modRoot;
-      }
-      else
-      {
-        modRoot = './mods';
-      }
-    }
+    var modRoot = params.modRoot ?? params.fileSystemParams?.modRoot ?? './mods';
 
     params.modIds ??= [];
     params.dirs ??= [];
@@ -368,12 +357,22 @@ class Polymod
       return meta.modPath;
     });
 
+    var modIgnoreMap:Map<String, Array<String>> = new Map();
+    for (meta in sortedModsToLoad)
+    {
+      if (meta.id != null && meta.ignore != null && meta.ignore.length > 0)
+      {
+        modIgnoreMap.set(meta.id, meta.ignore);
+      }
+    }
+
     assetLibrary = PolymodAssetLibrary.build({
       framework: params.framework,
       modIds: sortedModIds,
       modDirs: sortedModPaths,
       parseRules: params.parseRules,
       ignoredFiles: params.ignoredFiles,
+      modIgnoreById: modIgnoreMap,
       customBackend: params.customBackend,
       extensionMap: params.extensionMap,
       frameworkParams: params.frameworkParams,
@@ -453,6 +452,11 @@ class Polymod
 
   public static function getLoadedModDirs():Array<String>
   {
+    if (assetLibrary == null)
+    {
+      Polymod.warning(POLYMOD_NOT_INITIALIZED, 'Polymod is not loaded yet, cannot list loaded mods.', INIT);
+      return [];
+    }
     return assetLibrary.modDirs;
   }
 
@@ -743,6 +747,13 @@ class Polymod
    */
   public static function reload():Array<ModMetadata>
   {
+    // Check if Polymod is loaded.
+    if (prevParams == null || assetLibrary == null)
+    {
+      Polymod.warning(POLYMOD_NOT_INITIALIZED, 'Polymod is not loaded yet, cannot reload mods.', INIT);
+      return [];
+    }
+
     var newParams = Reflect.copy(prevParams);
     // Keep the same file system between reloads.
     newParams.customFilesystem = assetLibrary.fileSystem;
@@ -1343,6 +1354,12 @@ class Polymod
 
   public static function registerAllScriptClasses():Map<String, Bool>
   {
+    if (assetLibrary == null)
+    {
+      Polymod.warning(POLYMOD_NOT_INITIALIZED, 'Polymod is not loaded yet, cannot register script classes.', INIT);
+      return [];
+    }
+
     Polymod.info(SCRIPT_PARSE_START, 'Parsing script classes...');
     prepareRegisterScriptedClasses();
 
@@ -1414,6 +1431,12 @@ class Polymod
    */
   public static function registerAllScriptClassesAsync():lime.app.Future<Array<lime.app.Future<Bool>>>
   {
+    if (assetLibrary == null)
+    {
+      Polymod.warning(POLYMOD_NOT_INITIALIZED, 'Polymod is not loaded yet, cannot register script classes.', INIT);
+      return lime.app.Future.withValue([]);
+    }
+
     Polymod.info(SCRIPT_PARSE_START, 'Parsing script classes asynchronously...');
     prepareRegisterScriptedClasses();
 
@@ -1441,7 +1464,11 @@ class Polymod
               break;
             }
           }
-          if (!Polymod.assetLibrary.exists(path)) throw 'Couldn\'t find file "$textPath" (tried libraries ${libraryIds})';
+          if (!Polymod.assetLibrary.exists(path))
+          {
+            Polymod.error(SCRIPT_NOT_FOUND, 'Could not find file "$textPath" (tried libraries ${libraryIds})');
+            continue;
+          }
         }
         var future = polymod.hscript._internal.PolymodScriptClass.registerScriptClassByPathAsync(path);
         if (future != null) futures.push(future);
@@ -2018,6 +2045,11 @@ class ModMetadata
   public var permissions:Array<String> = [];
 
   /**
+   * Optional list of files or folders within this mod to exclude from loading.
+   */
+  public var ignore:Array<String>;
+
+  /**
    * A list of dependencies.
    * These other mods must be also be loaded in order for this mod to load,
    * and this mod must be loaded after the dependencies.
@@ -2118,10 +2150,14 @@ class ModMetadata
     Reflect.setField(json, 'api_version', apiVersion.toString());
     Reflect.setField(json, 'mod_version', modVersion.toString());
     Reflect.setField(json, 'license', license);
+    Reflect.setField(json, 'ignore', ignore);
     var meta = {};
-    for (key in metadata.keys())
+    if (metadata != null)
     {
-      Reflect.setField(meta, key, metadata.get(key));
+      for (key in metadata.keys())
+      {
+        Reflect.setField(meta, key, metadata.get(key));
+      }
     }
     Reflect.setField(json, 'metadata', meta);
     if (isGlobal) Reflect.setField(json, 'isGlobal', true);
@@ -2198,6 +2234,7 @@ class ModMetadata
       return null;
     }
     m.license = JsonHelp.str(json, 'license');
+    m.ignore = JsonHelp.arrStr(json, 'ignore');
     m.metadata = JsonHelp.mapStr(json, 'metadata');
     m.isGlobal = Reflect.field(json, 'isGlobal') == true;
     m.loadAfter = JsonHelp.arrStr(json, 'loadAfter', []) ?? [];
@@ -2686,6 +2723,8 @@ enum abstract PolymodErrorCode(String) from String to String
    * - Scripted classes will purge the offending function, preventing the error from occurring again until the script is reloaded.
    */
   public var SCRIPT_RUNTIME_EXCEPTION:String = 'script_runtime_exception';
+
+  public var SCRIPT_MISSING_ARGUMENTS:String = 'script_missing_arguments';
 
   /**
    * A script patch was applied to a function, but that function threw an exception during execution.

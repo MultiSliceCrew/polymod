@@ -92,7 +92,7 @@ class PolymodScriptBridge
     if (asc == null) return null;
 
     var script:PolymodAbstractScriptClass = cast asc;
-    return script.callFunction(funcName, funcArgs ?? []);
+    return script.callFunction(funcName, PolymodScriptClass.completeArguments(cast asc, funcName, funcArgs ?? []));
   }
 
   public static function callSuperFunction(instance:Dynamic, funcName:String, ?funcArgs:Array<Dynamic>):Dynamic
@@ -185,6 +185,6 @@ class PolymodScriptBridge
 
   public static function staticCall(clsName:String, funcName:String, funcArgs:Array<Dynamic>):Dynamic
   {
-    return PolymodScriptClass.callScriptClassStaticFunction(clsName, funcName, funcArgs ?? []);
+    return PolymodScriptClass.callScriptClassStaticFunction(clsName, funcName, PolymodScriptClass.completeStaticArguments(clsName, funcName, funcArgs ?? []));
   }
 }

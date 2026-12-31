@@ -570,7 +570,7 @@ class PolymodBaseClassMacro
           return polymod.hscript.PolymodScriptBridge.callFunction(_asc, funcName, funcArgs ?? []);
         }) : (macro
         {
-          return _asc?.callFunction(funcName, funcArgs ?? []);
+          return _asc == null ? null : _asc.callFunction(funcName, polymod.hscript._internal.PolymodScriptClass.completeArguments(cast _asc, funcName, funcArgs ?? []));
         }),
       }),
     };
@@ -859,7 +859,7 @@ class PolymodBaseClassMacro
           return polymod.hscript.PolymodScriptBridge.staticCall(clsName, funcName, funcArgs ?? []);
         }) : (macro
         {
-          return polymod.hscript._internal.PolymodScriptClass.callScriptClassStaticFunction(clsName, funcName, funcArgs ?? []);
+          return polymod.hscript._internal.PolymodScriptClass.callScriptClassStaticFunction(clsName, funcName, polymod.hscript._internal.PolymodScriptClass.completeStaticArguments(clsName, funcName, funcArgs ?? []));
         })
       })
     };

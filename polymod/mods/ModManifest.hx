@@ -66,6 +66,7 @@ class ModManifest
     {name: 'loadAfter', type: IDS, about: 'Mods that load before this one.', target: 'loadAfter'},
     {name: 'loadBefore', type: IDS, about: 'Mods that load after this one.', target: 'loadBefore'},
     {name: 'permissions', type: TEXTS, about: 'What its scripts need to use.', target: 'permissions'},
+    {name: 'ignore', type: TEXTS, about: 'Files and folders of the mod that the game doesn\'t use.', target: 'ignore'},
     {name: 'settings', type: LIST, about: 'The options that players can change.', file: () -> PolymodConfig.settingsFile},
     {name: 'conditions', type: OBJECT, about: 'Folders that are only used when something is true.', file: () -> PolymodConfig.conditionsFile},
     {name: 'registries', type: OBJECT, about: 'Kinds of content of its own, that other mods can add to.', file: () -> ModRegistry.file},

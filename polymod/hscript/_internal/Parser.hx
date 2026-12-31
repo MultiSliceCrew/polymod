@@ -1075,7 +1075,7 @@ class Parser
           ensure(TPOpen);
           var vname = getIdent();
           checkName(vname, "catch");
-          
+
           var t:Null<CType> = maybe(TDoubleDot) ? parseType() : null;
           ensure(TPClose);
 

@@ -1166,30 +1166,30 @@ class Interp
   private function resetVariables()
   {
     variables = new Map<String, Dynamic>();
-    variables.set("null", null);
-    variables.set("true", true);
-    variables.set("false", false);
-    variables.set("trace", Reflect.makeVarArgs(function(el)
-    {
-      var inf = posInfos();
-      var v = el.shift();
-      if (el.length > 0) inf.customParams = el;
-      haxe.Log.trace(Std.string(v), inf);
-    }));
-
-    variables.set("Math", #if hl polymod.hscript._internal.HLWrapperMacro.HLMath #else Math #end);
-    variables.set("Std", #if hl polymod.hscript._internal.HLWrapperMacro.HLStd #else Std #end);
-
-    variables.set("Array", Array);
-    variables.set("Bool", Bool);
-    variables.set("Dynamic", Dynamic);
-    variables.set("Float", Float);
-    variables.set("Int", Int);
-    variables.set("String", String);
 
     if (defaultVariables == null)
     {
-      defaultVariables = variables.copy();
+      defaultVariables = new Map<String, Dynamic>();
+      defaultVariables.set("null", null);
+      defaultVariables.set("true", true);
+      defaultVariables.set("false", false);
+      defaultVariables.set("trace", Reflect.makeVarArgs(function(el)
+      {
+        var inf = posInfos();
+        var v = el.shift();
+        if (el.length > 0) inf.customParams = el;
+        haxe.Log.trace(Std.string(v), inf);
+      }));
+
+      defaultVariables.set("Math", #if hl polymod.hscript._internal.HLWrapperMacro.HLMath #else Math #end);
+      defaultVariables.set("Std", #if hl polymod.hscript._internal.HLWrapperMacro.HLStd #else Std #end);
+
+      defaultVariables.set("Array", Array);
+      defaultVariables.set("Bool", Bool);
+      defaultVariables.set("Dynamic", Dynamic);
+      defaultVariables.set("Float", Float);
+      defaultVariables.set("Int", Int);
+      defaultVariables.set("String", String);
     }
   }
 
@@ -2384,6 +2384,11 @@ class Interp
       return variables.get(id);
     }
 
+    if (defaultVariables.exists(id))
+    {
+      return defaultVariables.get(id);
+    }
+
     // OVERRIDE CHANGE: Allow access to modules for calling static functions.
 
     // Attempt to access an import.
@@ -2912,54 +2917,87 @@ class Interp
     var purged:Bool = false;
 
     // This CREATES a new function in memory, that we call later.
-    var newFun:Dynamic = Reflect.makeVarArgs((args:Array<Dynamic>)->
+    var newFun:Dynamic = Reflect.makeVarArgs(function (args:Array<Dynamic>):Dynamic
     {
       // Skip if this function threw an uncaught error previously.
       if (purged) return null;
 
       if (args == null) args = [];
 
-      if (params.length > 0 && params[params.length - 1].rest == true)
+      try
       {
-        var fixed:Int = params.length - 1;
-        var rest:Array<Dynamic> = [];
-        for (i in fixed...args.length) rest.push(args[i]);
-        args = [for (i in 0...fixed) i < args.length ? args[i] : null];
-        args.push(rest);
-      }
-
-      validateArgumentCount(params, args, name);
-
-      // make sure mandatory args are forced
-      var args2 = [];
-      var pos = 0;
-      for (p in params)
-      {
-        if (pos < args.length)
+        if (params.length > 0 && params[params.length - 1].rest == true)
         {
-          var arg = args[pos++];
-          if (arg == null && p.value != null)
+          var fixed:Int = params.length - 1;
+          var rest:Array<Dynamic> = [];
+          for (i in fixed...args.length) rest.push(args[i]);
+          args = [for (i in 0...fixed) i < args.length ? args[i] : null];
+          args.push(rest);
+        }
+
+        validateArgumentCount(params, args, name);
+
+        // make sure mandatory args are forced
+        var args2 = [];
+        var pos = 0;
+        for (p in params)
+        {
+          if (pos < args.length)
           {
-            args2.push(expr(p.value));
+            var arg = args[pos++];
+            if (arg == null && p.value != null)
+            {
+              args2.push(expr(p.value));
+            }
+            else
+            {
+              args2.push(arg);
+            }
           }
           else
           {
-            args2.push(arg);
+            if (p.value != null)
+            {
+              args2.push(expr(p.value));
+            }
+            else
+            {
+              args2.push(null);
+            }
           }
         }
-        else
-        {
-          if (p.value != null)
-          {
-            args2.push(expr(p.value));
-          }
-          else
-          {
-            args2.push(null);
-          }
-        }
+        args = args2;
       }
-      args = args2;
+      catch (err:Dynamic)
+      {
+        // Exception while parsing arguments.
+
+        // Check if the error might get caught later.
+        if (me.currentFunction != null) throw err;
+        if (inTry) throw err;
+
+        // An uncaught error was thrown, purge the function.
+        purged = true;
+
+        var callerClsDecl = me._classDeclOverride;
+        me._classDeclOverride = capturedClassDeclOverride;
+
+        if (err is Expr.Error)
+        {
+          reportScriptError(err, getClassFullyQualifiedName(), '${name ?? capturedFunctionName}.anonymous');
+          me._classDeclOverride = callerClsDecl;
+          return null;
+        }
+
+        Polymod.error(
+          SCRIPT_RUNTIME_EXCEPTION,
+          'An uncaught exception was thrown while calling anonymous function "${getClassFullyQualifiedName()}.${name ?? capturedFunctionName}.anonymous()":\n$err\n${Util.fetchCallStack()}',
+          SCRIPT_RUNTIME
+        );
+
+        me._classDeclOverride = callerClsDecl;
+        return null;
+      }
 
       var old = me.locals;
       var oldDepth = me.depth;
@@ -3031,8 +3069,24 @@ class Interp
         }
         catch (err:Dynamic)
         {
-          restoreContext();
-          throw err;
+
+          if (oldFunctionName != null)
+          {
+            // Function was called by another script
+            restoreContext();
+            throw err;
+          }
+          else
+          {
+            // Function was called by the game.
+            Polymod.error(
+              SCRIPT_RUNTIME_EXCEPTION,
+              'An uncaught exception was thrown while calling anonymous function "${getClassFullyQualifiedName()}.$name.anonymous()":\n$err\n${Util.fetchCallStack()}',
+              SCRIPT_RUNTIME
+            );
+
+            r = null;
+          }
         }
       }
 
@@ -5516,11 +5570,16 @@ class Interp
                       continue;
                     }
 
-                    // Check if field or its property getter exists
-                    importedClass.field = Reflect.hasField(ref, fldName) ? true : Reflect.hasField(ref, 'get_${fldName}');
+                    var classOverrides = PolymodScriptClass.staticFieldOverrides.get(ref);
+                    var fieldOverride = classOverrides != null ? classOverrides.get(fldName) : null;
+                    var targetRef:Dynamic = (fieldOverride != null && fieldOverride.aliasClass != null) ? fieldOverride.aliasClass : ref;
+                    var targetFldName:String = (fieldOverride != null && fieldOverride.aliasName != null) ? fieldOverride.aliasName : fldName;
+
+                    // Check if field or its property getter exists (on override target if mapped)
+                    importedClass.field = Reflect.hasField(targetRef, targetFldName) ? true : Reflect.hasField(targetRef, 'get_${targetFldName}');
                     if (importedClass.field)
                     {
-                      if (PolymodScriptClass.blacklistedStaticFields.get(ref)?.contains(fldName) ?? false)
+                      if (PolymodScriptClass.blacklistedStaticFields.get(targetRef)?.contains(targetFldName) ?? false)
                       {
                         Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not import static field ${fldName} from ${clsPath} into scripted module ${moduleFileName}.'
                           + '\nStatic field $fldName is blacklisted and cannot be used in scripts.', SCRIPT_RUNTIME);
@@ -6575,25 +6634,36 @@ class Interp
             }
           }
 
+          var classOverrides = PolymodScriptClass.staticFieldOverrides.get(ref);
+
           for (fieldName in fields)
           {
-            var fieldImport:ClassImport =
+            var fieldOverride = classOverrides != null ? classOverrides.get(fieldName) : null;
+            var resolvedName:String = (fieldOverride != null && fieldOverride.aliasName != null) ? fieldOverride.aliasName : fieldName;
+            var resolvedCls:Null<Class<Dynamic>> = (fieldOverride != null && fieldOverride.aliasClass != null) ? fieldOverride.aliasClass : classImport.cls;
+            var targetRef:Dynamic = (fieldOverride != null && fieldOverride.aliasClass != null) ? fieldOverride.aliasClass : ref;
+
+            if ((PolymodScriptClass.blacklistedStaticFields.get(targetRef)?.contains(resolvedName) ?? false))
             {
-              name: fieldName,
+              continue;
+            }
+
+            var fieldImport:ClassImport = {
+              name: resolvedName,
               pkg: classImport.pkg,
-              fullPath: '${classImport.fullPath}.${fieldName}',
-              cls: classImport.cls,
+              fullPath: '${classImport.fullPath}.${resolvedName}',
+              cls: resolvedCls,
               enm: classImport.enm,
               abs: classImport.abs,
               field: true,
             };
 
-            if (importList.exists(fieldName))
+            if (importList.exists(resolvedName))
             {
               Polymod.warning(SCRIPTED_CLASS_REDUNDANT_IMPORT,
                 '${ref is Enum ? 'Enum' : 'Class'} field "${fieldName}" has already been imported in scripted module ${moduleFileName}.\nThis import from "${classImport.pkg.join('.')}" will now overwrite it!', SCRIPT_RUNTIME);
             }
-            validImports.set(fieldName, fieldImport);
+            validImports.set(resolvedName, fieldImport);
           }
         }
         else

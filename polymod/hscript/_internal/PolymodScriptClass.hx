@@ -814,6 +814,7 @@ class PolymodScriptClass
   public static function clearScriptedClasses():Void
   {
     scriptInterp.clearScriptClassDescriptors();
+    completedCalls.clear();
 
     blacklistedScriptClasses = [];
     blacklistedScriptClassStaticFields.clear();
@@ -957,6 +958,62 @@ class PolymodScriptClass
   public static function callScriptClassStaticFunction(clsName:String, funcName:String, args:Array<Dynamic> = null, rethrow:Bool = false):Dynamic
   {
     return scriptInterp.callScriptClassStaticFunction(clsName, funcName, args, rethrow);
+  }
+
+  public static function completeStaticArguments(clsName:String, funcName:String, args:Array<Dynamic>):Array<Dynamic>
+  {
+    var cls:Null<ClassDecl> = Interp.findScriptClassDescriptor(clsName);
+    if (cls == null) return args;
+
+    for (field in cls.staticFields)
+    {
+      if (field.name != funcName) continue;
+      switch (field.kind)
+      {
+        case KFunction(func):
+          return completeFor(func, clsName, funcName, args);
+        default:
+      }
+    }
+    return args;
+  }
+
+  public static function completeArguments(script:PolymodScriptClass, funcName:String, args:Array<Dynamic>):Array<Dynamic>
+  {
+    var current:Dynamic = script;
+    while (Std.isOfType(current, PolymodScriptClass))
+    {
+      var owner:PolymodScriptClass = cast current;
+      var func:Null<FunctionDecl> = owner.findFunction(funcName);
+      if (func != null) return completeFor(func, owner.fullyQualifiedName, funcName, args);
+      current = owner.superClass;
+    }
+    return args;
+  }
+
+  static final completedCalls:Map<String, Bool> = [];
+
+  static function completeFor(func:FunctionDecl, clsName:String, funcName:String, args:Array<Dynamic>):Array<Dynamic>
+  {
+    if (func.args == null || func.isoverride == true || args.length >= func.args.length) return args;
+
+    var needed:Int = 0;
+    for (i => arg in func.args)
+      if (!arg.opt && arg.value == null && arg.rest != true) needed = i + 1;
+    if (args.length >= needed) return args;
+
+    var key:String = '$clsName.$funcName';
+    if (!completedCalls.exists(key))
+    {
+      completedCalls.set(key, true);
+      var missing:String = [for (i in args.length...needed) func.args[i].name].join(', ');
+      Polymod.warning(SCRIPT_MISSING_ARGUMENTS,
+        'The game calls "$key()" with ${args.length} ${args.length == 1 ? 'value' : 'values'}, but it asks for $needed. Now null: $missing.', SCRIPT_RUNTIME);
+    }
+
+    var result:Array<Dynamic> = args.copy();
+    while (result.length < needed) result.push(null);
+    return result;
   }
 
   public static function hasScriptClassStaticField(clsName:String, funcName:String):Bool
@@ -2091,8 +2148,7 @@ class PolymodScriptClass
   {
     var createUsingFromNative = (cls:Class<Dynamic>) ->
     {
-      if (cls == null)
-        return null;
+      if (cls == null) return null;
 
       var fields:Array<String> = Type.getClassFields(cls);
       if (fields.length == 0) return null;
@@ -2100,9 +2156,15 @@ class PolymodScriptClass
       var usingMap:Map<String, StaticExtensionField> = [];
 
       var noUsingFields:Array<String> = PolymodFinalMacro.getNoUsingFieldsOf(clsName);
+      var classOverrides:Map<String, {?aliasName:String, ?aliasClass:Class<Dynamic>}> = staticFieldOverrides.get(cls);
+
       for (clsField in fields)
       {
-        if (blacklistedStaticFields.exists(cls) && blacklistedStaticFields.get(cls).contains(clsField) || noUsingFields.contains(clsField)) continue;
+        var fieldOverride = classOverrides != null ? classOverrides.get(clsField) : null;
+        var targetCls:Class<Dynamic> = (fieldOverride != null && fieldOverride.aliasClass != null) ? fieldOverride.aliasClass : cls;
+        var targetFieldName:String = (fieldOverride != null && fieldOverride.aliasName != null) ? fieldOverride.aliasName : clsField;
+
+        if (blacklistedStaticFields.exists(targetCls) && blacklistedStaticFields.get(targetCls).contains(targetFieldName) || noUsingFields.contains(clsField)) continue;
 
         var candidateData = staticExtensionFields.get(clsName)?.get(clsField);
         if (candidateData != null)
@@ -2111,15 +2173,17 @@ class PolymodScriptClass
           continue;
         }
 
-        var field:Dynamic = Reflect.getProperty(cls, clsField);
+        var field:Dynamic = Reflect.getProperty(targetCls, targetFieldName);
         if (!Reflect.isFunction(field)) continue;
 
+        var targetSourceName:String = (targetCls != cls) ? Type.getClassName(targetCls) : clsName;
+
         usingMap.set(clsField, {
-          sourceClassName: clsName,
+          sourceClassName: targetSourceName,
           signatureType: null,
           invoker: (params:Array<Dynamic>) ->
           {
-            return Reflect.callMethod(cls, field, params);
+            return Reflect.callMethod(targetCls, field, params);
           }
         });
       }
@@ -2138,8 +2202,7 @@ class PolymodScriptClass
         switch (fld.kind)
         {
           case KFunction(f):
-            if (f.args.length == 0 || fld.meta.exists((m) -> m.name == ':noUsing'))
-              continue;
+            if (f.args.length == 0 || fld.meta.exists((m) -> m.name == ':noUsing')) continue;
 
             usingMap.set(fld.name, {
               sourceClassName: path,
@@ -2164,8 +2227,7 @@ class PolymodScriptClass
     else
     {
       var cls:Class<Dynamic> = null;
-      if (importOverrides.exists(clsName))
-        cls = importOverrides.get(clsName);
+      if (importOverrides.exists(clsName)) cls = importOverrides.get(clsName);
       else
         cls = Type.resolveClass(clsName);
       return createUsingFromNative(cls);

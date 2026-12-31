@@ -858,7 +858,9 @@ class TestMain
   {
     var memory = new MemoryFileSystem({modRoot: "mods"});
     for (path => text in [
-      "neon/mod.json" => '{"id": "neon", "name": "Neon", "version": "1.0.0", "conditions": {"extras/": "mod:none"}, "homepage": "nope"}',
+      "neon/mod.json" => '{"id": "neon", "name": "Neon", "version": "1.0.0", "conditions": {"extras/": "mod:none"}, "homepage": "nope", "ignore": ["gameplay/old/", "gameplay/test.json"]}',
+      "neon/assets/gameplay/old/stage.json" => '{"zoom": 9}',
+      "neon/assets/gameplay/test.json" => "{}",
       "neon/icon.png" => "icon",
       "neon/README.md" => "read me",
       "neon/assets/gameplay/bf.json" => '{"new": 1}',
@@ -880,7 +882,7 @@ class TestMain
     assertEquals("icon", files.getFileContent("mods/neon/_polymod_icon.png"));
     var list = files.readDirectoryRecursive("mods/neon");
     list.sort(Reflect.compare);
-    assertEquals("README.md,_compat/base/gameplay/base-only.json,_compat/none/gameplay/none-only.json,_merge/gameplay/stage.json,_polymod_conditions.json,_polymod_icon.png,_polymod_meta.json,_replace/sky.png,gameplay/bf.json,icon.png,mod.json,scripts/modules/a.hxc", list.join(","));
+    assertEquals("README.md,_compat/base/gameplay/base-only.json,_compat/none/gameplay/none-only.json,_merge/gameplay/stage.json,_polymod_conditions.json,_polymod_icon.png,_polymod_meta.json,_replace/sky.png,gameplay/bf.json,gameplay/old/stage.json,gameplay/test.json,icon.png,mod.json,scripts/modules/a.hxc", list.join(","));
     assertEquals("gameplay/bf.json", files.assetPathOf("neon", "assets/gameplay/bf.json"));
     for (path in list)
       if (path.indexOf("_polymod_") != 0) assertEquals(path, polymod.mods.ModProject.pathOf(polymod.mods.ModProject.sourceOf(path)));
@@ -898,6 +900,8 @@ class TestMain
     var library = polymod.backends.PolymodAssetLibrary.active;
     assertEquals("mods/neon/gameplay/bf.json", library.file("assets/gameplay/bf.json"));
     assertEquals("mods/neon/_replace/sky.png", library.file("assets/ui/sky.png"));
+    assertTrue(!library.check("assets/gameplay/old/stage.json") && !library.check("assets/gameplay/test.json"), "ignored files are not used");
+    assertTrue(library.listModFiles().join(",").indexOf("gameplay/old") < 0, "ignored files are not listed");
     assertEquals("new sky", files.getFileContent(library.file("assets/ui/sky.png")));
     assertTrue(library.check("assets/gameplay/base-only.json") && !library.check("assets/gameplay/none-only.json"), "add-ons need their mod");
     var merged = haxe.Json.parse(library.mergeAndAppendText("assets/gameplay/stage.json", files.getFileContent("mods/base/gameplay/stage.json")));
@@ -1090,6 +1094,12 @@ class TestMain
       assertEquals(true, ScriptedStage.scriptStaticHas("tests.BasicStage", "staticValue"));
       assertEquals(true, ScriptedStage.scriptStaticHasFunc("tests.BasicStage", "addStatic"));
       assertEquals(42, ScriptedStage.scriptStaticCall("tests.BasicStage", "addStatic", [2]));
+      var errorsBefore = polymodErrors.length;
+      assertEquals("image:bf:null:null", ScriptedStage.scriptStaticCall("tests.BasicStage", "describe", ["image", "bf"]));
+      assertEquals("image:bf:7:null", ScriptedStage.scriptStaticCall("tests.BasicStage", "describe", ["image", "bf", 7]));
+      assertEquals("image:bf:7:8", ScriptedStage.scriptStaticCall("tests.BasicStage", "describe", ["image", "bf", 7, 8, 9]));
+      assertEquals("1:null", Reflect.callMethod(stage, scriptCall, ["report", [1]]));
+      assertEquals(errorsBefore, polymodErrors.length);
       ScriptedStage.scriptStaticSet("tests.BasicStage", "staticValue", 20);
       assertEquals(20, ScriptedStage.scriptStaticGet("tests.BasicStage", "staticValue"));
 
