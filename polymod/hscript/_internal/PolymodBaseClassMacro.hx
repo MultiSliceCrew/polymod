@@ -570,7 +570,7 @@ class PolymodBaseClassMacro
           return polymod.hscript.PolymodScriptBridge.callFunction(_asc, funcName, funcArgs ?? []);
         }) : (macro
         {
-          return _asc == null ? null : _asc.callFunction(funcName, polymod.hscript._internal.PolymodScriptClass.completeArguments(cast _asc, funcName, funcArgs ?? []));
+          return _asc?.callFunction(funcName, polymod.hscript._internal.PolymodScriptClass.completeArguments(cast _asc, funcName, funcArgs ?? []));
         }),
       }),
     };
