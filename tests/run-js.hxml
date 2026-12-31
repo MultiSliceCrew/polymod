@@ -1,5 +1,6 @@
 --cwd tests
 -cp .
+-D hscriptPos
 -lib polymod
 -main TestMain
 -js bin/js/TestMain.js

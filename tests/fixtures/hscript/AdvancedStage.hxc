@@ -4,4 +4,8 @@ class AdvancedStage extends BasicStage {
   public override function update(amount:Int):Int {
     return super.update(amount) + 1;
   }
+
+  public static function logAdvanced():Void {
+    trace('advanced');
+  }
 }

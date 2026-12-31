@@ -37,6 +37,10 @@ class BasicStage extends Stage {
     return kind + ":" + id + ":" + params + ":" + extra;
   }
 
+  public static function log():Void {
+    trace('basic');
+  }
+
   public function report(first:Int, second:Dynamic):String {
     return first + ":" + second;
   }

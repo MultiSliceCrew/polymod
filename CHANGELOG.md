@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 # [Unreleased] - MultiSliceCrew fork
 ## Added
 - `ignore` in `mod.json` and `_polymod_meta.json` lists files and folders of a mod that the game doesn't use.
+- `trace` tells the file and the line of the script that calls it. Since the default variables were separated, all the scripts wrote the ones of the first script that ran.
 - When the game calls a function of a script with fewer values than it asks for, the missing ones are `null` and a warning tells which, instead of the script failing. Calls between scripts are still checked.
 - Merged the changes of FunkinCrew/polymod until December 30: `@patch` on several functions at once, better handling of errors in anonymous functions, moved static fields with `using`, and broken ZIP files that no longer make the game read them whole.
 - `enum abstract` in script classes: `enum abstract Difficulty(String) { var EASY; var HARD = 'hard'; }`, with values that count up or take their name when they are left out, and static functions.

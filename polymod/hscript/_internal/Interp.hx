@@ -1173,13 +1173,6 @@ class Interp
       defaultVariables.set("null", null);
       defaultVariables.set("true", true);
       defaultVariables.set("false", false);
-      defaultVariables.set("trace", Reflect.makeVarArgs(function(el)
-      {
-        var inf = posInfos();
-        var v = el.shift();
-        if (el.length > 0) inf.customParams = el;
-        haxe.Log.trace(Std.string(v), inf);
-      }));
 
       defaultVariables.set("Math", #if hl polymod.hscript._internal.HLWrapperMacro.HLMath #else Math #end);
       defaultVariables.set("Std", #if hl polymod.hscript._internal.HLWrapperMacro.HLStd #else Std #end);
@@ -1191,6 +1184,19 @@ class Interp
       defaultVariables.set("Int", Int);
       defaultVariables.set("String", String);
     }
+  }
+
+  var _trace:Null<Dynamic> = null;
+
+  function getTrace():Dynamic
+  {
+    return _trace ??= Reflect.makeVarArgs(function(el:Array<Dynamic>)
+    {
+      final position:PosInfos = posInfos();
+      final value:Dynamic = el.shift();
+      if (el.length > 0) position.customParams = el;
+      haxe.Log.trace(Std.string(value), position);
+    });
   }
 
   public function storePersistentStaticFields():Void
@@ -2388,6 +2394,8 @@ class Interp
     {
       return defaultVariables.get(id);
     }
+
+    if (id == 'trace') return getTrace();
 
     // OVERRIDE CHANGE: Allow access to modules for calling static functions.
 

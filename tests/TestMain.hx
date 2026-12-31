@@ -1115,6 +1115,17 @@ class TestMain
         assertEquals(7, Reflect.callMethod(advancedStage, inheritedScriptCall, ["addScriptOnly", [2]]));
       }
 
+      #if hscriptPos
+      final logged:Array<String> = [];
+      final log = haxe.Log.trace;
+      haxe.Log.trace = (value:Dynamic, ?position:haxe.PosInfos) -> logged.push('$value ${haxe.io.Path.withoutDirectory(position.fileName)}');
+      ScriptedStage.scriptStaticCall("tests.BasicStage", "log");
+      ScriptedStage.scriptStaticCall("tests.AdvancedStage", "logAdvanced");
+      ScriptedStage.scriptStaticCall("tests.BasicStage", "log");
+      haxe.Log.trace = log;
+      assertEquals("basic BasicStage.hxc, advanced AdvancedStage.hxc, basic BasicStage.hxc", logged.join(", "));
+      #end
+
       var missingStage = ScriptedStage.scriptInit("tests.DoesNotExist", "missing-stage");
       assertEquals(null, missingStage);
       assertTrue(contains(polymodErrors, "tests.DoesNotExist"), "Failed instantiation should be reported to the Polymod callback");
