@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 # [Unreleased] - MultiSliceCrew fork
 ## Added
+- `polymod.mods.ModIntake` compares a mod that is about to be installed with the ones that are there: whether it is new, an update, the same version, an older one, or a different mod that wants the same folder, and where it should go. It also says which dependencies are missing or have the wrong version and what it doesn't work with, and `summary` tells it in words.
+- `keep` in `mod.json` and `_polymod_meta.json` lists files and folders that stay like they are when the mod is updated, such as saves.
+- `SysFileSystem.listTree` lets a game give a faster way to list a folder with everything inside of it, used to index the files of each mod.
 - `ignore` in `mod.json` and `_polymod_meta.json` lists files and folders of a mod that the game doesn't use.
 - `trace` tells the file and the line of the script that calls it. Since the default variables were separated, all the scripts wrote the ones of the first script that ran.
 - When the game calls a function of a script with fewer values than it asks for, the missing ones are `null` and a warning tells which, instead of the script failing. Calls between scripts are still checked.

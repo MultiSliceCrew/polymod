@@ -163,8 +163,15 @@ class SysFileSystem extends BaseFileSystem
    * @param path The path to fetch the list of files/directories from.
    * @return The list of files/directories.
    */
+  public static var listTree:Null<String->Null<Array<String>>> = null;
+
   public function readDirectoryRecursive(path:String):Array<String>
   {
+    if (listTree != null && path != null && sys.FileSystem.exists(path) && sys.FileSystem.isDirectory(path))
+    {
+      final quick:Null<Array<String>> = listTree(path);
+      if (quick != null) return quick;
+    }
     var all:Array<String> = [];
     if (exists(path) && isDirectory(path)) _readDirectoryRecursive(path, all);
 

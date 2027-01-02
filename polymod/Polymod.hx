@@ -2049,6 +2049,8 @@ class ModMetadata
    */
   public var ignore:Array<String>;
 
+  public var keep:Array<String> = [];
+
   /**
    * A list of dependencies.
    * These other mods must be also be loaded in order for this mod to load,
@@ -2151,6 +2153,7 @@ class ModMetadata
     Reflect.setField(json, 'mod_version', modVersion.toString());
     Reflect.setField(json, 'license', license);
     Reflect.setField(json, 'ignore', ignore);
+    if (keep.length > 0) Reflect.setField(json, 'keep', keep);
     var meta = {};
     if (metadata != null)
     {
@@ -2235,6 +2238,7 @@ class ModMetadata
     }
     m.license = JsonHelp.str(json, 'license');
     m.ignore = JsonHelp.arrStr(json, 'ignore');
+    m.keep = JsonHelp.arrStr(json, 'keep', []) ?? [];
     m.metadata = JsonHelp.mapStr(json, 'metadata');
     m.isGlobal = Reflect.field(json, 'isGlobal') == true;
     m.loadAfter = JsonHelp.arrStr(json, 'loadAfter', []) ?? [];

@@ -178,6 +178,35 @@ class TestModTools
     FileSystem.deleteDirectory('$shelf/three');
     check(state.changes().removed.join(',') == 'three', 'a removed mod is noticed');
 
+    final owned = (text:String, folder:String) -> polymod.mods.ModIntake.read(text, '_polymod_meta.json', folder);
+    final shelfMods = [
+      owned('{"title": "Neon Nights", "mod_version": "1.2.0", "contributors": ["Ana"], "keep": ["saves/"]}', 'neon'),
+      owned('{"title": "Base Pack", "mod_version": "2.0.0"}', 'base'),
+      owned('{"title": "Loud", "mod_version": "1.0.0", "incompatible": ["fresh"]}', 'loud'),
+      owned('{"title": "Paged", "mod_version": "1.0.0", "homepage": "https://gamebanana.com/mods/123"}', 'paged')
+    ];
+    final intake = (text:String, folder:String) -> polymod.mods.ModIntake.check(owned(text, folder), folder, shelfMods);
+    var arrival = intake('{"title": "Neon Nights!", "mod_version": "1.10.0", "contributors": ["ana", "Beto"], "keep": ["../x", "settings.json"]}', 'Neon Nights v1.10');
+    check(arrival.relation == UPDATE && arrival.folder == 'neon' && arrival.replace, 'an update goes where the mod is ${arrival.relation} ${arrival.folder}');
+    check(arrival.keep.join(',') == 'settings.json,saves', 'what stays after an update ${arrival.keep}');
+    check(intake('{"title": "Neon Nights", "mod_version": "1.2.0", "contributors": ["Ana"]}', 'x').relation == SAME, 'the same version');
+    check(intake('{"title": "Neon Nights", "mod_version": "1.1.9", "contributors": ["Ana"]}', 'x').relation == OLDER, 'an older version');
+    check(intake('{"title": "Neon Nights", "mod_version": "3.0.0", "contributors": ["Someone"]}', 'x').relation == NEW, 'the same name from someone else');
+    arrival = intake('{"title": "Something", "mod_version": "1.0.0", "contributors": ["Ana"]}', 'neon');
+    check(arrival.relation == OTHER && !arrival.replace, 'a folder that another mod uses');
+    check(intake('{"title": "Renamed", "mod_version": "1.1.0", "homepage": "http://www.gamebanana.com/mods/123/"}', 'paged').relation == UPDATE, 'the same page and folder');
+    arrival = intake('{"title": "Fresh", "mod_version": "1.0.0", "dependencies": {"base": ">=3.0.0", "gone": "*"}}', 'fresh');
+    check(arrival.missing.length == 1 && arrival.missing[0].id == 'gone' && arrival.wrongVersion.length == 1 && arrival.incompatible.length == 1, 'what a new mod needs');
+    check(polymod.mods.ModIntake.summary(arrival).length == 3, 'summary of a new mod');
+    final declared = polymod.mods.ModIntake.read('{"id": "base", "name": "Base", "version": "2.1.0"}', 'mod.json', 'folder');
+    check(declared.id == 'base' && polymod.mods.ModIntake.check(declared, 'folder', shelfMods).relation == UPDATE, 'the ID of a mod.json');
+
+    final quickList = new polymod.fs.SysFileSystem({modRoot: shelf});
+    final slow = quickList.readDirectoryRecursive(shelf);
+    polymod.fs.SysFileSystem.listTree = path -> ['$path-quick'];
+    check(slow.length > 0 && quickList.readDirectoryRecursive(shelf)[0] == '$shelf-quick', 'a faster way to list folders');
+    polymod.fs.SysFileSystem.listTree = null;
+
     Sys.println('$checks checks, $failures failures');
     if (failures > 0) Sys.exit(1);
   }
